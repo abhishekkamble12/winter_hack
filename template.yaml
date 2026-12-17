@@ -243,6 +243,18 @@ Resources:
   # --- HTTP API and the single api Lambda for T01 ---
   BoardHttpApi:
     Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins:
+          - '*'
+        AllowMethods:
+          - GET
+          - POST
+          - PATCH
+          - OPTIONS
+        AllowHeaders:
+          - Content-Type
+          - X-Coordinator-Key
 
   ApiFunction:
     Type: AWS::Serverless::Function

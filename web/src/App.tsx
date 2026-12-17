@@ -1,104 +1,115 @@
-import { useState } from 'react';
-import { getApiBaseUrl } from './api/client';
-import {
-  MOCK_BOARD_EMPTY,
-  MOCK_BOARD_POPULATED,
-  MOCK_STATS_EMPTY,
-  MOCK_STATS_POPULATED,
-  mockIngestParse,
-} from './mocks/data';
+import { useCallback, useEffect, useState } from 'react';
+import { api, getApiBaseUrl } from './api/client';
 import type { Board, ItemEdit, ParserKind, Stats } from './types/api';
 import { BoardColumns } from './views/BoardColumns';
 import { IngestBox } from './views/IngestBox';
 import { ReviewList } from './views/ReviewList';
 import { StatsStrip } from './views/StatsStrip';
 
-type ViewState = 'populated' | 'empty' | 'loading' | 'error';
+const KEY_STORAGE = 'blanket_run_coordinator_key';
 
 export function App() {
-  const [viewState, setViewState] = useState<ViewState>('populated');
-  const [board, setBoard] = useState<Board>(MOCK_BOARD_POPULATED);
-  const [stats, setStats] = useState<Stats>(MOCK_STATS_POPULATED);
-  const [lastParser, setLastParser] = useState<ParserKind | null>('bedrock-strands');
-  const [coordinatorKey, setCoordinatorKey] = useState<string>('');
+  const [coordinatorKey, setCoordinatorKey] = useState<string>(
+    () => sessionStorage.getItem(KEY_STORAGE) ?? ''
+  );
+  const [board, setBoard] = useState<Board | null>(null);
+  const [stats, setStats] = useState<Stats | null>(null);
+  const [lastParser, setLastParser] = useState<ParserKind | null>(null);
+  const [loading, setLoading] = useState<boolean>(false);
+  const [busy, setBusy] = useState<boolean>(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const switchState = (next: ViewState) => {
-    setViewState(next);
-    if (next === 'populated') {
-      setBoard(MOCK_BOARD_POPULATED);
-      setStats(MOCK_STATS_POPULATED);
-    } else if (next === 'empty') {
-      setBoard(MOCK_BOARD_EMPTY);
-      setStats(MOCK_STATS_EMPTY);
+  const loadData = useCallback(async (key: string) => {
+    if (!key.trim()) {
+      setBoard(null);
+      setStats(null);
+      setError(null);
+      return;
+    }
+    setLoading(true);
+    setError(null);
+    try {
+      const [nextBoard, nextStats] = await Promise.all([
+        api.getBoard(key),
+        api.getStats(key),
+      ]);
+      setBoard(nextBoard);
+      setStats(nextStats);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load dashboard');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData(coordinatorKey);
+  }, [coordinatorKey, loadData]);
+
+  const handleKeyChange = (value: string) => {
+    setCoordinatorKey(value);
+    if (value) {
+      sessionStorage.setItem(KEY_STORAGE, value);
+    } else {
+      sessionStorage.removeItem(KEY_STORAGE);
     }
   };
 
-  const handleIngest = (text: string) => {
-    const result = mockIngestParse(text);
-    setLastParser(result.parser);
-    setBoard((prev) => ({
-      ...prev,
-      generatedAt: new Date().toISOString(),
-      items: {
-        ...prev.items,
-        pending_review: [...result.items, ...prev.items.pending_review],
-      },
-    }));
-    if (viewState === 'empty') {
-      setViewState('populated');
+  const handleIngest = async (text: string) => {
+    if (!coordinatorKey.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await api.ingest(coordinatorKey, text);
+      setLastParser(res.parser);
+      await loadData(coordinatorKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Ingest failed');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const handleEdit = (itemId: string, patch: ItemEdit) => {
-    setBoard((prev) => ({
-      ...prev,
-      items: {
-        ...prev.items,
-        pending_review: prev.items.pending_review.map((it) =>
-          it.itemId === itemId
-            ? {
-                ...it,
-                ...patch,
-                needsReview: !(patch.locationId ?? it.locationId),
-                version: it.version + 1,
-              }
-            : it
-        ),
-      },
-    }));
+  const handleEdit = async (itemId: string, patch: ItemEdit) => {
+    if (!coordinatorKey.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.editItem(coordinatorKey, itemId, patch);
+      await loadData(coordinatorKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Edit failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleApprove = (itemId: string) => {
-    setBoard((prev) => {
-      const target = prev.items.pending_review.find((it) => it.itemId === itemId);
-      if (!target || !target.locationId) return prev;
-      return {
-        ...prev,
-        items: {
-          ...prev.items,
-          pending_review: prev.items.pending_review.filter((it) => it.itemId !== itemId),
-          open: [{ ...target, status: 'open', version: target.version + 1 }, ...prev.items.open],
-        },
-      };
-    });
+  const handleApprove = async (itemId: string) => {
+    if (!coordinatorKey.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.approveItem(coordinatorKey, itemId);
+      await loadData(coordinatorKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Approve failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const handleReject = (itemId: string) => {
-    setBoard((prev) => {
-      const target = prev.items.pending_review.find((it) => it.itemId === itemId);
-      if (!target) return prev;
-      return {
-        ...prev,
-        items: {
-          ...prev.items,
-          pending_review: prev.items.pending_review.filter((it) => it.itemId !== itemId),
-          rejected: [
-            { ...target, status: 'rejected', version: target.version + 1 },
-            ...prev.items.rejected,
-          ],
-        },
-      };
-    });
+  const handleReject = async (itemId: string) => {
+    if (!coordinatorKey.trim()) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.rejectItem(coordinatorKey, itemId);
+      await loadData(coordinatorKey);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Reject failed');
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -107,7 +118,7 @@ export function App() {
         <div>
           <h1>Blanket Run</h1>
           <p className="subtitle">
-            Winter shelter coordination · API: <code>{getApiBaseUrl()}</code> (Mock mode)
+            Winter shelter coordination · API: <code>{getApiBaseUrl()}</code>
           </p>
         </div>
 
@@ -115,49 +126,54 @@ export function App() {
           <input
             type="password"
             className="key-input"
-            placeholder="X-Coordinator-Key (runtime)"
+            placeholder="Enter X-Coordinator-Key"
             value={coordinatorKey}
-            onChange={(e) => setCoordinatorKey(e.target.value)}
+            onChange={(e) => handleKeyChange(e.target.value)}
             aria-label="Coordinator Key"
           />
-          <div className="state-switcher" role="group" aria-label="Dashboard state">
-            {(['populated', 'empty', 'loading', 'error'] as ViewState[]).map((s) => (
-              <button
-                key={s}
-                type="button"
-                className={`btn btn-sm ${viewState === s ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => switchState(s)}
-              >
-                {s}
-              </button>
-            ))}
-          </div>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            onClick={() => void loadData(coordinatorKey)}
+            disabled={!coordinatorKey.trim() || loading}
+          >
+            Refresh
+          </button>
         </div>
       </header>
 
-      {viewState === 'loading' && (
+      {!coordinatorKey.trim() && (
+        <div className="empty-inline">
+          Enter your <code>X-Coordinator-Key</code> above to load the live board.
+        </div>
+      )}
+
+      {loading && (
         <div className="banner banner-loading" role="status">
           Loading board and nightly counters from coordinator API...
         </div>
       )}
 
-      {viewState === 'error' && (
+      {error && (
         <div className="banner banner-error" role="alert">
           <div>
-            <strong>Failed to load board</strong> — API returned <code>503 Service Unavailable</code>{' '}
-            (mock error state).
+            <strong>API Error:</strong> {error}
           </div>
-          <button type="button" className="btn btn-primary" onClick={() => switchState('populated')}>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => void loadData(coordinatorKey)}
+          >
             Retry
           </button>
         </div>
       )}
 
-      {viewState !== 'loading' && viewState !== 'error' && (
+      {coordinatorKey.trim() && !loading && board && stats && (
         <main className="main-content">
           <StatsStrip stats={stats} />
           <div className="top-grid">
-            <IngestBox onIngest={handleIngest} lastParser={lastParser} />
+            <IngestBox onIngest={handleIngest} lastParser={lastParser} disabled={busy} />
             <ReviewList
               items={board.items.pending_review}
               onApprove={handleApprove}
