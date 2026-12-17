@@ -1,0 +1,103 @@
+{
+  "synthetic": true,
+  "note": "Synthetic approved locations for offline parsing and demo tests; names and coordinates are fictional.",
+  "locations": [
+    {
+      "locationId": "loc_dadar_station",
+      "name": "Dadar Station Gate 2",
+      "kind": "area",
+      "aliases": ["Dadar Station", "Station gate 2", "station gate 2 ke paas", "दादर स्टेशन"]
+    },
+    {
+      "locationId": "loc_flyover_north",
+      "name": "Flyover North",
+      "kind": "area",
+      "aliases": ["Flyover North", "flyover niche", "flyover ke niche", "फ्लायओव्हर"]
+    },
+    {
+      "locationId": "loc_sector4_hall",
+      "name": "Sector 4 Community Hall",
+      "kind": "shelter",
+      "aliases": [
+        "Sector 4 Hall",
+        "Community Hall Sector 4",
+        "Community Hall, Sector 4",
+        "Sector 4 Community Hall",
+        "सेक्टर 4 हॉल",
+        "सेक्टर 4 सभागृह"
+      ]
+    },
+    {
+      "locationId": "loc_bus_depot",
+      "name": "Bus Depot Shelter",
+      "kind": "shelter",
+      "aliases": ["Bus Depot", "Bus Depot Shelter", "बस डिपो"]
+    },
+    {
+      "locationId": "loc_market_yard",
+      "name": "Old Market Yard",
+      "kind": "area",
+      "aliases": ["Old Market Yard", "Market Yard", "पुराना मार्केट यार्ड"]
+    },
+    {
+      "locationId": "loc_east_shelter",
+      "name": "East Side Night Shelter",
+      "kind": "shelter",
+      "aliases": ["East Side Shelter", "East Night Shelter", "पूर्व नाइट शेल्टर"]
+    },
+    {
+      "locationId": "loc_west_school",
+      "name": "West School Ground",
+      "kind": "area",
+      "aliases": ["West School", "West School Ground", "वेस्ट स्कूल मैदान"]
+    },
+    {
+      "locationId": "loc_city_library",
+      "name": "City Library Steps",
+      "kind": "area",
+      "aliases": ["City Library", "Library Steps", "सिटी लाइब्रेरी"]
+    },
+    {
+      "locationId": "loc_river_bridge",
+      "name": "River Bridge South End",
+      "kind": "area",
+      "aliases": ["River Bridge", "Bridge South End", "नदी पुल"]
+    },
+    {
+      "locationId": "loc_railway_colony",
+      "name": "Railway Colony",
+      "kind": "area",
+      "aliases": ["Railway Colony", "रेलवे कॉलनी"]
+    },
+    {
+      "locationId": "loc_central_park",
+      "name": "Central Park Gate",
+      "kind": "area",
+      "aliases": ["Central Park", "Central Park Gate", "सेंट्रल पार्क"]
+    },
+    {
+      "locationId": "loc_old_temple",
+      "name": "Old Temple Square",
+      "kind": "area",
+      "aliases": ["Old Temple", "Temple Square", "पुराना मंदिर"]
+    },
+    {
+      "locationId": "loc_north_clinic",
+      "name": "North Clinic Parking",
+      "kind": "shelter",
+      "aliases": ["North Clinic", "Clinic Parking", "उत्तर क्लिनिक"]
+    },
+    {
+      "locationId": "loc_industrial_gate",
+      "name": "Industrial Estate Gate 1",
+      "kind": "area",
+      "aliases": ["Industrial Estate", "Industrial Gate 1", "औद्योगिक इस्टेट"]
+    },
+    {
+      "locationId": "loc_night_shelter",
+      "name": "Night Shelter Main Hall",
+      "kind": "shelter",
+      "aliases": ["Night Shelter", "Main Hall Shelter", "नाइट शेल्टर"]
+    }
+  ]
+}

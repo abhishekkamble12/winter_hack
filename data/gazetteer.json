@@ -1,0 +1,21 @@
+{
+  "synthetic": true,
+  "note": "Synthetic gazetteer coordinates paired by locationId with data/shelters.json.",
+  "locations": {
+    "loc_dadar_station": { "lat": 19.0101, "lon": 72.8101 },
+    "loc_flyover_north": { "lat": 19.0202, "lon": 72.8202 },
+    "loc_sector4_hall": { "lat": 19.0303, "lon": 72.8303 },
+    "loc_bus_depot": { "lat": 19.0404, "lon": 72.8404 },
+    "loc_market_yard": { "lat": 19.0505, "lon": 72.8505 },
+    "loc_east_shelter": { "lat": 19.0606, "lon": 72.8606 },
+    "loc_west_school": { "lat": 19.0707, "lon": 72.8707 },
+    "loc_city_library": { "lat": 19.0808, "lon": 72.8808 },
+    "loc_river_bridge": { "lat": 19.0909, "lon": 72.8909 },
+    "loc_railway_colony": { "lat": 19.1010, "lon": 72.9010 },
+    "loc_central_park": { "lat": 19.1111, "lon": 72.9111 },
+    "loc_old_temple": { "lat": 19.1212, "lon": 72.9212 },
+    "loc_north_clinic": { "lat": 19.1313, "lon": 72.9313 },
+    "loc_industrial_gate": { "lat": 19.1414, "lon": 72.9414 },
+    "loc_night_shelter": { "lat": 19.1515, "lon": 72.9515 }
+  }
+}

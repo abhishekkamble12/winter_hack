@@ -11,6 +11,9 @@ import os
 from typing import Literal
 
 DEFAULT_TABLE_PREFIX = "blanket-run"
+DEFAULT_PARSER_CONFIDENCE_THRESHOLD = 0.8
+# ASSUMPTION: coordinator-set max defaults to 1000 until PARSER_MAX_QTY is set.
+DEFAULT_PARSER_MAX_QTY = 1000
 
 TableEntity = Literal["Items", "Tasks", "Volunteers", "Locations", "Stats", "ProcessedUpdates"]
 TABLE_ENTITIES: tuple[TableEntity, ...] = (
@@ -37,3 +40,40 @@ def get_table_names() -> dict[TableEntity, str]:
     """Resolve all six DynamoDB table names using TABLE_PREFIX."""
     prefix = get_table_prefix()
     return {entity: f"{prefix}-{entity}" for entity in TABLE_ENTITIES}
+
+
+def get_parser_confidence_threshold() -> float:
+    """Return PARSER_CONFIDENCE_THRESHOLD (0..1), default 0.8."""
+    raw = os.environ.get("PARSER_CONFIDENCE_THRESHOLD", "").strip()
+    if not raw:
+        return DEFAULT_PARSER_CONFIDENCE_THRESHOLD
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise ValueError("PARSER_CONFIDENCE_THRESHOLD must be a number between 0 and 1") from exc
+    if not 0.0 <= value <= 1.0:
+        raise ValueError("PARSER_CONFIDENCE_THRESHOLD must be between 0 and 1")
+    return value
+
+
+def get_parser_max_qty() -> int:
+    """Return PARSER_MAX_QTY, default 1000."""
+    raw = os.environ.get("PARSER_MAX_QTY", "").strip()
+    if not raw:
+        return DEFAULT_PARSER_MAX_QTY
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("PARSER_MAX_QTY must be a positive integer") from exc
+    if value < 1:
+        raise ValueError("PARSER_MAX_QTY must be a positive integer")
+    return value
+
+
+def get_parser_model_id() -> str | None:
+    """Return PARSER_MODEL_ID from config, or None when Bedrock is not configured.
+
+    Model IDs never have literals/defaults in code (VERIFY-1/2/3).
+    """
+    raw = os.environ.get("PARSER_MODEL_ID", "").strip()
+    return raw or None
