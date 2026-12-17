@@ -1,0 +1,344 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >-
+  Blanket Run T01 skeleton: six on-demand DynamoDB tables, one api Lambda,
+  HTTP API dashboard routes, and least-privilege IAM. The state machine,
+  Telegram routes, workflow Lambdas, and parser arrive in later tickets.
+
+Parameters:
+  Region:
+    Type: String
+    Default: ap-south-1
+    Description: >-
+      Deployment region for the API endpoint output; must match the
+      sam deploy --region value. Region choice remains tracked by VERIFY-1.
+  DemoSpeed:
+    Type: String
+    Default: '0'
+    AllowedValues: ['0', '1']
+    Description: >-
+      DEMO_SPEED switch passed to the api Lambda. 1 selects the seconds-scale
+      demo profile (resolved by the config module in T02); 0 keeps the real profile.
+  TablePrefix:
+    Type: String
+    Default: blanket-run
+    AllowedPattern: '^[A-Za-z0-9_-]+$'
+    ConstraintDescription: Use only letters, digits, underscores, or hyphens.
+    Description: Prefix for all six DynamoDB table names (TABLE_PREFIX).
+
+Resources:
+  # State-machine placeholder only: T11 owns the ASL definition and adds the
+  # AWS::Serverless::StateMachine resource (see VERIFY-12).
+  # --- DynamoDB tables: keys and GSIs exactly as declared in docs/DATA_MODEL.md ---
+  ItemsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub '${TablePrefix}-Items'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: itemId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: windowEnd
+          AttributeType: S
+      KeySchema:
+        - AttributeName: itemId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status-window-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: windowEnd
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  TasksTable:
+    Type: AWS::DynamoDB::Table
+    # DynamoDB limits concurrent table-with-index creation; serialize indexed tables.
+    DependsOn: ItemsTable
+    Properties:
+      TableName: !Sub '${TablePrefix}-Tasks'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: taskId
+          AttributeType: S
+        - AttributeName: status
+          AttributeType: S
+        - AttributeName: leaseExpiresAt
+          AttributeType: S
+        - AttributeName: offerId
+          AttributeType: S
+        - AttributeName: requestId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: taskId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: status-lease-index
+          KeySchema:
+            - AttributeName: status
+              KeyType: HASH
+            - AttributeName: leaseExpiresAt
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+        - IndexName: offer-id-index
+          KeySchema:
+            - AttributeName: offerId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+        - IndexName: request-id-index
+          KeySchema:
+            - AttributeName: requestId
+              KeyType: HASH
+          Projection:
+            ProjectionType: ALL
+
+  VolunteersTable:
+    Type: AWS::DynamoDB::Table
+    DependsOn: TasksTable
+    Properties:
+      TableName: !Sub '${TablePrefix}-Volunteers'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: volunteerId
+          AttributeType: S
+        - AttributeName: areaId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: volunteerId
+          KeyType: HASH
+      GlobalSecondaryIndexes:
+        - IndexName: area-index
+          KeySchema:
+            - AttributeName: areaId
+              KeyType: HASH
+            - AttributeName: volunteerId
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  LocationsTable:
+    Type: AWS::DynamoDB::Table
+    DependsOn: VolunteersTable
+    Properties:
+      TableName: !Sub '${TablePrefix}-Locations'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: locationId
+          AttributeType: S
+      KeySchema:
+        - AttributeName: locationId
+          KeyType: HASH
+
+  StatsTable:
+    Type: AWS::DynamoDB::Table
+    DependsOn: LocationsTable
+    Properties:
+      TableName: !Sub '${TablePrefix}-Stats'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: counterName
+          AttributeType: S
+      KeySchema:
+        - AttributeName: counterName
+          KeyType: HASH
+
+  ProcessedUpdatesTable:
+    Type: AWS::DynamoDB::Table
+    DependsOn: StatsTable
+    Properties:
+      TableName: !Sub '${TablePrefix}-ProcessedUpdates'
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: dedupeKey
+          AttributeType: S
+      KeySchema:
+        - AttributeName: dedupeKey
+          KeyType: HASH
+
+  # --- Logging and least-privilege execution role for the api Lambda ---
+  ApiLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}-api'
+      RetentionInDays: 7
+
+  ApiFunctionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: api-least-privilege
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadTables
+                Effect: Allow
+                Action:
+                  - dynamodb:GetItem
+                  - dynamodb:Query
+                Resource:
+                  - !GetAtt ItemsTable.Arn
+                  - !GetAtt TasksTable.Arn
+                  - !GetAtt VolunteersTable.Arn
+                  - !GetAtt LocationsTable.Arn
+                  - !GetAtt StatsTable.Arn
+              - Sid: QueryIndexes
+                Effect: Allow
+                Action:
+                  - dynamodb:Query
+                Resource:
+                  - !Sub '${ItemsTable.Arn}/index/status-window-index'
+                  - !Sub '${TasksTable.Arn}/index/status-lease-index'
+                  - !Sub '${TasksTable.Arn}/index/offer-id-index'
+                  - !Sub '${TasksTable.Arn}/index/request-id-index'
+                  - !Sub '${VolunteersTable.Arn}/index/area-index'
+              - Sid: UpdateTables
+                Effect: Allow
+                Action:
+                  - dynamodb:UpdateItem
+                Resource:
+                  - !GetAtt ItemsTable.Arn
+                  - !GetAtt TasksTable.Arn
+                  - !GetAtt VolunteersTable.Arn
+                  - !GetAtt LocationsTable.Arn
+                  - !GetAtt StatsTable.Arn
+              - Sid: TransactWriteTables
+                Effect: Allow
+                Action:
+                  - dynamodb:TransactWriteItems
+                Resource:
+                  - !GetAtt ItemsTable.Arn
+                  - !GetAtt TasksTable.Arn
+                  - !GetAtt VolunteersTable.Arn
+                  - !GetAtt LocationsTable.Arn
+                  - !GetAtt StatsTable.Arn
+              - Sid: PutItemsOnly
+                Effect: Allow
+                Action:
+                  - dynamodb:PutItem
+                Resource:
+                  - !GetAtt ItemsTable.Arn
+              - Sid: WriteOwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !Sub '${ApiLogGroup.Arn}:*'
+      # T02 adds scoped SSM parameter reads; T10/T11 add Bedrock invoke and
+      # states:StartExecution scoped to the configured model and state machine.
+
+  # --- HTTP API and the single api Lambda for T01 ---
+  BoardHttpApi:
+    Type: AWS::Serverless::HttpApi
+
+  ApiFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub '${AWS::StackName}-api'
+      Description: Coordinator API Lambda (GET /board is real; other dashboard routes return 501)
+      CodeUri: src/
+      Handler: api.handler.lambda_handler
+      Runtime: python3.12
+      Role: !GetAtt ApiFunctionRole.Arn
+      Environment:
+        Variables:
+          DEMO_SPEED: !Ref DemoSpeed
+          TABLE_PREFIX: !Ref TablePrefix
+      Events:
+        IngestRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /ingest
+            PayloadFormatVersion: '2.0'
+        PatchItemRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: PATCH
+            Path: /items/{itemId}
+            PayloadFormatVersion: '2.0'
+        ApproveItemRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /items/{itemId}/approve
+            PayloadFormatVersion: '2.0'
+        RejectItemRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /items/{itemId}/reject
+            PayloadFormatVersion: '2.0'
+        MatchRunRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /match/run
+            PayloadFormatVersion: '2.0'
+        DispatchTaskRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /tasks/{taskId}/dispatch
+            PayloadFormatVersion: '2.0'
+        PatchTaskRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: PATCH
+            Path: /tasks/{taskId}
+            PayloadFormatVersion: '2.0'
+        CancelTaskRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /tasks/{taskId}/cancel
+            PayloadFormatVersion: '2.0'
+        GetBoardRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: GET
+            Path: /board
+            PayloadFormatVersion: '2.0'
+        GetStatsRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: GET
+            Path: /stats
+            PayloadFormatVersion: '2.0'
+
+Outputs:
+  ApiEndpoint:
+    Description: Base URL for the deployed HTTP API ($default stage)
+    Value: !Sub 'https://${BoardHttpApi}.execute-api.${Region}.${AWS::URLSuffix}'
+  ApiId:
+    Description: HTTP API ID
+    Value: !Ref BoardHttpApi
+  TablePrefix:
+    Description: Prefix used for all six DynamoDB table names
+    Value: !Ref TablePrefix
+  DeploymentRegion:
+    Description: Region passed to the Region parameter
+    Value: !Ref Region

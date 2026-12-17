@@ -1,0 +1,5 @@
+-r src/requirements.txt
+pytest>=9,<10
+PyYAML>=6,<7
+ruff>=0.17,<1
+moto[dynamodb]>=5,<6

@@ -1,0 +1,306 @@
+openapi: 3.0.3
+info:
+  title: Blanket Run Coordinator API
+  version: 0.1.0
+  description: >-
+    Coordinator API for Blanket Run. Dashboard routes require the shared
+    coordinator key (X-Coordinator-Key). The Telegram webhook route is
+    authenticated by the Telegram secret token header instead. Scope-locked:
+    endpoints match docs/API.md exactly.
+paths:
+  /ingest:
+    post:
+      summary: Parse raw message text into pending_review items
+      parameters: [ $ref: '#/components/parameters/CoordinatorKey' ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text]
+              properties:
+                text:
+                  type: string
+                  maxLength: 2000
+      responses:
+        '200':
+          description: Parsed items (possibly zero)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/IngestResult' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /items/{itemId}:
+    patch:
+      summary: Edit item fields (coordinator)
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ItemEdit' }
+      responses:
+        '200':
+          description: Updated item
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Item' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /items/{itemId}/approve:
+    post:
+      summary: Approve a pending_review item (requires resolved locationId)
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /items/{itemId}/reject:
+    post:
+      summary: Reject a pending_review item
+      parameters:
+        - $ref: '#/components/parameters/ItemId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /match/run:
+    post:
+      summary: Create deterministic match proposals (Tasks in proposed status)
+      parameters: [ $ref: '#/components/parameters/CoordinatorKey' ]
+      responses:
+        '200':
+          description: Proposals created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MatchResult' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /tasks/{taskId}/dispatch:
+    post:
+      summary: Accept proposal; reserve quantity and start the workflow
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /tasks/{taskId}:
+    patch:
+      summary: Edit a proposed task (qty or parent offer/request)
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TaskEdit' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /tasks/{taskId}/cancel:
+    post:
+      summary: Drop/abandon a task; restore reservation where legal
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/CoordinatorKey'
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /board:
+    get:
+      summary: Items and tasks grouped by status (tokens never included)
+      parameters: [ $ref: '#/components/parameters/CoordinatorKey' ]
+      responses:
+        '200':
+          description: Board snapshot
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Board' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /stats:
+    get:
+      summary: Counter values plus stated metric assumptions
+      parameters: [ $ref: '#/components/parameters/CoordinatorKey' ]
+      responses:
+        '200':
+          description: Counters
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Stats' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /telegram/webhook:
+    post:
+      summary: Telegram updates (secret-token header auth; update_id idempotent)
+      parameters: [ $ref: '#/components/parameters/TelegramSecretToken' ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TelegramUpdate' }
+      responses:
+        '200': { $ref: '#/components/responses/Ok' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+components:
+  parameters:
+    CoordinatorKey:
+      name: X-Coordinator-Key
+      in: header
+      required: true
+      schema: { type: string }
+    TelegramSecretToken:
+      name: X-Telegram-Bot-Api-Secret-Token
+      in: header
+      required: true
+      schema: { type: string }
+    ItemId: { name: itemId, in: path, required: true, schema: { type: string } }
+    TaskId: { name: taskId, in: path, required: true, schema: { type: string } }
+  responses:
+    Ok:
+      description: Acknowledged
+      content: { application/json: { schema: { type: object } } }
+    BadRequest:
+      description: Malformed request
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Auth failure
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Unknown id
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: Conditional-write conflict (e.g., already taken)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    ValidationError:
+      description: Schema or business-rule validation failure
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        correlationId: { type: string }
+    ItemEdit:
+      type: object
+      properties:
+        type: { type: string, enum: [offer, request] }
+        itemKind: { type: string, enum: [blanket, jacket, other] }
+        qtyTotal: { type: integer, minimum: 1 }
+        qtyRemaining: { type: integer, minimum: 0 }
+        locationId: { type: [string, 'null'] }
+        windowStart: { type: [string, 'null'] }
+        windowEnd: { type: [string, 'null'] }
+    TaskEdit:
+      type: object
+      properties:
+        qty: { type: integer, minimum: 1 }
+        offerId: { type: string }
+        requestId: { type: string }
+    IngestResult:
+      type: object
+      required: [items, parser]
+      properties:
+        parser: { type: string, enum: [bedrock-strands, rule-based-fallback] }
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Item' }
+    Item:
+      type: object
+      properties:
+        itemId: { type: string }
+        type: { type: string, enum: [offer, request] }
+        itemKind: { type: string, enum: [blanket, jacket, other] }
+        qtyTotal: { type: integer }
+        qtyRemaining: { type: integer }
+        rawLocation: { type: [string, 'null'] }
+        locationId: { type: [string, 'null'] }
+        windowStart: { type: [string, 'null'] }
+        windowEnd: { type: [string, 'null'] }
+        status:
+          type: string
+          enum: [pending_review, open, partially_assigned, fulfilled, expired, rejected]
+        confidence: { type: number }
+        language: { type: string, enum: [en, hi, mr, hinglish] }
+        rawText: { type: string }
+        needsReview: { type: boolean }
+        version: { type: integer }
+    MatchResult:
+      type: object
+      required: [proposals]
+      properties:
+        proposals:
+          type: array
+          items:
+            type: object
+            required: [taskId, offerId, requestId, qty]
+            properties:
+              taskId: { type: string }
+              offerId: { type: string }
+              requestId: { type: string }
+              qty: { type: integer }
+              rationale:
+                type: object
+                properties:
+                  distanceKm: { type: number }
+                  urgencyRank: { type: integer }
+                  windowOverlap: { type: boolean }
+    TaskBoardEntry:
+      type: object
+      properties:
+        taskId: { type: string }
+        offerId: { type: string }
+        requestId: { type: string }
+        qty: { type: integer }
+        claimedBy: { type: [string, 'null'] }
+        attempt: { type: integer }
+        status:
+          type: string
+          enum: [proposed, offered, claimed, picked_up, delivered, reassigning, escalated, cancelled]
+        version: { type: integer }
+    Board:
+      type: object
+      required: [items, tasks, generatedAt]
+      properties:
+        generatedAt: { type: string }
+        items:
+          type: object
+          additionalProperties:
+            type: array
+            items: { $ref: '#/components/schemas/Item' }
+        tasks:
+          type: object
+          additionalProperties:
+            type: array
+            items: { $ref: '#/components/schemas/TaskBoardEntry' }
+    Stats:
+      type: object
+      required: [peopleCovered, doubleClaimsPrevented, autoReassigned, deliveries, assumptions]
+      properties:
+        peopleCovered: { type: integer }
+        doubleClaimsPrevented: { type: integer }
+        autoReassigned: { type: integer }
+        deliveries: { type: integer }
+        assumptions:
+          type: object
+          additionalProperties: { type: string }
+    TelegramUpdate:
+      type: object
+      description: Telegram update payload; treated strictly as untrusted data.
+      additionalProperties: true

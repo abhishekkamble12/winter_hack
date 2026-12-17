@@ -1,0 +1,42 @@
+# Secrets and local env — never commit
+.env
+.env.*
+!.env.example
+!web/.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node / Vite
+node_modules/
+web/dist/
+web/.vite/
+
+# AWS SAM
+.aws-sam/
+samconfig.toml
+packaged.yaml
+
+# Eval outputs that may embed raw model output
+eval/results.md
+!eval/.gitkeep
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
