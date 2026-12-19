@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from parser.locations import ApprovedLocation
-from parser.schema import ParseResult, ParsedItems
+from parser.schema import ParsedItems, ParseResult
 
 SYSTEM_PROMPT = (
     "You extract donation offers and shelter requests from short messages in "

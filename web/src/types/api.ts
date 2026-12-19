@@ -63,9 +63,14 @@ export interface TaskBoardEntry {
   qty: number;
   claimedBy: string | null;
   attempt: number;
+  leaseExpiresAt?: string | null;
+  offeredTo?: string[];
+  timeoutReason?: string | null;
   status: TaskStatus;
   version: number;
 }
+
+export type ProposalEdit = Pick<TaskBoardEntry, 'offerId' | 'requestId' | 'qty' | 'version'>;
 
 export interface Board {
   generatedAt: string;

@@ -7,10 +7,12 @@ import os
 from typing import Any
 
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import BotoCoreError, ClientError
 
-from common.config import get_table_name
+from api.tasks import cancel_task
+from common.config import LOCAL_ROUNDS, get_table_name
 from common.dynamo import get_dynamodb_client, get_item
+from workflow.local import deadline
 
 
 def dispatch_task(
@@ -39,6 +41,19 @@ def dispatch_task(
     new_remaining = int(offer["qtyRemaining"]) - qty
     new_offer_status = "fulfilled" if new_remaining == 0 else "partially_assigned"
 
+    local = os.getenv("LOCAL_SIMULATION") == "1"
+    state_machine_arn = os.environ.get("STATE_MACHINE_ARN", "").strip()
+    if not local and not state_machine_arn:
+        return 503, {"error": "workflow_unconfigured"}
+    timing = ", leaseExpiresAt = :due, offeredTo = :group" if local else ""
+    values = (
+        {
+            ":due": {"S": deadline("offered").isoformat()},
+            ":group": {"L": [{"S": v} for v in LOCAL_ROUNDS[0]]},
+        }
+        if local
+        else {}
+    )
     try:
         ddb.transact_write_items(
             TransactItems=[
@@ -48,13 +63,16 @@ def dispatch_task(
                         "Key": {"taskId": {"S": task_id}},
                         "UpdateExpression": (
                             "SET #status = :offered, attempt = :one, #version = #version + :one"
+                            + timing
                         ),
-                        "ConditionExpression": "#status = :proposed",
+                        "ConditionExpression": "#status = :proposed AND #version = :expected",
                         "ExpressionAttributeNames": {
                             "#status": "status",
                             "#version": "version",
                         },
                         "ExpressionAttributeValues": {
+                            **values,
+                            ":expected": {"N": str(task["version"])},
                             ":offered": {"S": "offered"},
                             ":proposed": {"S": "proposed"},
                             ":one": {"N": "1"},
@@ -69,13 +87,16 @@ def dispatch_task(
                             "SET qtyRemaining = qtyRemaining - :qty, "
                             "#status = :new_status, #version = #version + :one"
                         ),
-                        "ConditionExpression": "qtyRemaining >= :qty",
+                        "ConditionExpression": "qtyRemaining = :before AND #status IN (:open, :partial)",
                         "ExpressionAttributeNames": {
                             "#status": "status",
                             "#version": "version",
                         },
                         "ExpressionAttributeValues": {
                             ":qty": {"N": str(qty)},
+                            ":before": {"N": str(offer["qtyRemaining"])},
+                            ":open": {"S": "open"},
+                            ":partial": {"S": "partially_assigned"},
                             ":new_status": {"S": new_offer_status},
                             ":one": {"N": "1"},
                         },
@@ -88,15 +109,17 @@ def dispatch_task(
             return 409, {"error": "conflict"}
         raise
 
-    state_machine_arn = os.environ.get("STATE_MACHINE_ARN", "").strip()
-    if state_machine_arn:
-        sfn = sfn_client or boto3.client(
-            "stepfunctions", region_name=os.environ.get("AWS_REGION", "ap-south-1")
-        )
-        sfn.start_execution(
-            stateMachineArn=state_machine_arn,
-            name=f"{task_id}-1",
-            input=json.dumps({"taskId": task_id, "attempt": 1}),
-        )
-
+    if state_machine_arn and not local:
+        sfn = sfn_client or boto3.client("stepfunctions", region_name=os.environ.get("AWS_REGION"))
+        try:
+            sfn.start_execution(
+                stateMachineArn=state_machine_arn,
+                name=f"{task_id}-1",
+                input=json.dumps({"taskId": task_id, "attempt": 1}),
+            )
+        except (ClientError, BotoCoreError):
+            # Do not leave stock stranded. Cancellation checks the status/version
+            # again in case a lost response hid an already accepted execution.
+            cancel_task(ddb, task_id)
+            return 503, {"error": "workflow_start_failed"}
     return 200, {"taskId": task_id, "status": "offered"}

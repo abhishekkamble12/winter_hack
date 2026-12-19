@@ -42,8 +42,8 @@ def ddb_env() -> Any:
         )
         client.create_table(
             TableName="blanket-run-wf-Stats",
-            KeySchema=[{"AttributeName": "statKey", "KeyType": "HASH"}],
-            AttributeDefinitions=[{"AttributeName": "statKey", "AttributeType": "S"}],
+            KeySchema=[{"AttributeName": "counterName", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "counterName", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
         yield client
@@ -95,9 +95,9 @@ def test_pickup_timeout_releases_and_increments_auto_reassigned(ddb_env: Any) ->
     rel_res = wf_release({"taskId": "tk_w2"}, client=ddb_env)
     assert rel_res["status"] == "reassigning"
 
-    stats = get_item(ddb_env, "blanket-run-wf-Stats", {"statKey": "global"})
+    stats = get_item(ddb_env, "blanket-run-wf-Stats", {"counterName": "autoReassigned"})
     assert stats is not None
-    assert stats["autoReassigned"] == 1
+    assert stats["value"] == 1
 
 
 def test_delivery_finalize_updates_task_request_and_counters(ddb_env: Any) -> None:
@@ -137,7 +137,8 @@ def test_delivery_finalize_updates_task_request_and_counters(ddb_env: Any) -> No
     assert req is not None
     assert req["qtyRemaining"] == 5
 
-    stats = get_item(ddb_env, "blanket-run-wf-Stats", {"statKey": "global"})
+    stats = get_item(ddb_env, "blanket-run-wf-Stats", {"counterName": "peopleCovered"})
     assert stats is not None
-    assert stats["peopleCovered"] == 15
-    assert stats["deliveries"] == 1
+    assert stats["value"] == 15
+    deliveries = get_item(ddb_env, "blanket-run-wf-Stats", {"counterName": "deliveries"})
+    assert deliveries["value"] == 1

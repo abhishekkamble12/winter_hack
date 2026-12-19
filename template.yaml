@@ -1,17 +1,8 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Transform: AWS::Serverless-2016-10-31
-Description: >-
-  Blanket Run T01 skeleton: six on-demand DynamoDB tables, one api Lambda,
-  HTTP API dashboard routes, and least-privilege IAM. The state machine,
-  Telegram routes, workflow Lambdas, and parser arrive in later tickets.
+Description: Blanket Run coordinator API, Telegram bot and Standard callback workflow.
 
 Parameters:
-  Region:
-    Type: String
-    Default: ap-south-1
-    Description: >-
-      Deployment region for the API endpoint output; must match the
-      sam deploy --region value. Region choice remains tracked by VERIFY-1.
   DemoSpeed:
     Type: String
     Default: '0'
@@ -26,10 +17,21 @@ Parameters:
     ConstraintDescription: Use only letters, digits, underscores, or hyphens.
     Description: Prefix for all six DynamoDB table names (TABLE_PREFIX).
 
+  DashboardOrigin:
+    Type: String
+    Default: http://127.0.0.1:5173
+    AllowedPattern: 'https?://[a-zA-Z0-9.:-]+'
+  SecretPrefix:
+    Type: String
+    Default: /blanket-run
+    AllowedPattern: '/[a-zA-Z0-9_-]+'
+
 Resources:
-  # State-machine placeholder only: T11 owns the ASL definition and adds the
-  # AWS::Serverless::StateMachine resource (see VERIFY-12).
-  # --- DynamoDB tables: keys and GSIs exactly as declared in docs/DATA_MODEL.md ---
+  LocationData:
+    Type: AWS::Serverless::LayerVersion
+    Properties:
+      ContentUri: data/
+      CompatibleRuntimes: [python3.12]
   ItemsTable:
     Type: AWS::DynamoDB::Table
     Properties:
@@ -214,22 +216,20 @@ Resources:
                   - !GetAtt VolunteersTable.Arn
                   - !GetAtt LocationsTable.Arn
                   - !GetAtt StatsTable.Arn
-              - Sid: TransactWriteTables
+              - Sid: ReadCoordinatorKey
                 Effect: Allow
-                Action:
-                  - dynamodb:TransactWriteItems
+                Action: ssm:GetParameter
+                Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretPrefix}/coordinator-key'
+              - Sid: StartDelivery
+                Effect: Allow
+                Action: states:StartExecution
+                Resource: !Ref DeliveryWorkflow
+              - Sid: WriteItemsAndTasks
+                Effect: Allow
+                Action: dynamodb:PutItem
                 Resource:
                   - !GetAtt ItemsTable.Arn
                   - !GetAtt TasksTable.Arn
-                  - !GetAtt VolunteersTable.Arn
-                  - !GetAtt LocationsTable.Arn
-                  - !GetAtt StatsTable.Arn
-              - Sid: PutItemsOnly
-                Effect: Allow
-                Action:
-                  - dynamodb:PutItem
-                Resource:
-                  - !GetAtt ItemsTable.Arn
               - Sid: WriteOwnLogs
                 Effect: Allow
                 Action:
@@ -237,16 +237,12 @@ Resources:
                   - logs:PutLogEvents
                 Resource:
                   - !Sub '${ApiLogGroup.Arn}:*'
-      # T02 adds scoped SSM parameter reads; T10/T11 add Bedrock invoke and
-      # states:StartExecution scoped to the configured model and state machine.
-
-  # --- HTTP API and the single api Lambda for T01 ---
   BoardHttpApi:
     Type: AWS::Serverless::HttpApi
     Properties:
       CorsConfiguration:
         AllowOrigins:
-          - '*'
+          - !Ref DashboardOrigin
         AllowMethods:
           - GET
           - POST
@@ -260,7 +256,10 @@ Resources:
     Type: AWS::Serverless::Function
     Properties:
       FunctionName: !Sub '${AWS::StackName}-api'
-      Description: Coordinator API Lambda (GET /board is real; other dashboard routes return 501)
+      Description: Coordinator dashboard API
+      Timeout: 25
+      MemorySize: 512
+      Layers: [!Ref LocationData]
       CodeUri: src/
       Handler: api.handler.lambda_handler
       Runtime: python3.12
@@ -269,6 +268,8 @@ Resources:
         Variables:
           DEMO_SPEED: !Ref DemoSpeed
           TABLE_PREFIX: !Ref TablePrefix
+          COORDINATOR_KEY_PARAMETER: !Sub '${SecretPrefix}/coordinator-key'
+          STATE_MACHINE_ARN: !Ref DeliveryWorkflow
       Events:
         IngestRoute:
           Type: HttpApi
@@ -341,10 +342,109 @@ Resources:
             Path: /stats
             PayloadFormatVersion: '2.0'
 
+  TelegramFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Runtime: python3.12
+      Handler: telegram.webhook.lambda_handler
+      Timeout: 25
+      MemorySize: 512
+      Layers: [!Ref LocationData]
+      Environment:
+        Variables:
+          TABLE_PREFIX: !Ref TablePrefix
+          TELEGRAM_BOT_TOKEN_PARAMETER: !Sub '${SecretPrefix}/telegram-bot-token'
+          TELEGRAM_WEBHOOK_SECRET_PARAMETER: !Sub '${SecretPrefix}/telegram-webhook-secret'
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:PutItem]
+              Resource:
+                - !GetAtt TasksTable.Arn
+                - !GetAtt VolunteersTable.Arn
+                - !GetAtt ProcessedUpdatesTable.Arn
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt StatsTable.Arn
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource:
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretPrefix}/telegram-bot-token'
+                - !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretPrefix}/telegram-webhook-secret'
+            # SendTaskSuccess authorizes with a task token, without an ARN resource type.
+            - Effect: Allow
+              Action: states:SendTaskSuccess
+              Resource: '*'
+              Condition:
+                StringEquals:
+                  aws:RequestedRegion: !Ref AWS::Region
+      Events:
+        TelegramRoute:
+          Type: HttpApi
+          Properties:
+            ApiId: !Ref BoardHttpApi
+            Method: POST
+            Path: /telegram/webhook
+            PayloadFormatVersion: '2.0'
+
+  WorkflowFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Runtime: python3.12
+      Handler: workflow.cloud.handler
+      Timeout: 25
+      MemorySize: 512
+      Layers: [!Ref LocationData]
+      Environment:
+        Variables:
+          TABLE_PREFIX: !Ref TablePrefix
+          DEMO_SPEED: !Ref DemoSpeed
+          TELEGRAM_BOT_TOKEN_PARAMETER: !Sub '${SecretPrefix}/telegram-bot-token'
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: [dynamodb:GetItem, dynamodb:UpdateItem]
+              Resource:
+                - !GetAtt TasksTable.Arn
+                - !GetAtt ItemsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:PutItem
+              Resource: !GetAtt TasksTable.Arn
+            - Effect: Allow
+              Action: dynamodb:UpdateItem
+              Resource: !GetAtt StatsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:Query
+              Resource: !Sub '${VolunteersTable.Arn}/index/area-index'
+            - Effect: Allow
+              Action: ssm:GetParameter
+              Resource: !Sub 'arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter${SecretPrefix}/telegram-bot-token'
+
+  DeliveryWorkflow:
+    Type: AWS::Serverless::StateMachine
+    Properties:
+      Type: STANDARD
+      DefinitionUri: workflow.asl.json
+      DefinitionSubstitutions:
+        WorkerArn: !GetAtt WorkflowFunction.Arn
+        Partition: !Ref AWS::Partition
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action: lambda:InvokeFunction
+              Resource: !GetAtt WorkflowFunction.Arn
+
 Outputs:
+  StateMachineArn:
+    Value: !Ref DeliveryWorkflow
+  WebhookUrl:
+    Value: !Sub 'https://${BoardHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}/telegram/webhook'
+
   ApiEndpoint:
     Description: Base URL for the deployed HTTP API ($default stage)
-    Value: !Sub 'https://${BoardHttpApi}.execute-api.${Region}.${AWS::URLSuffix}'
+    Value: !Sub 'https://${BoardHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}'
   ApiId:
     Description: HTTP API ID
     Value: !Ref BoardHttpApi
@@ -353,4 +453,4 @@ Outputs:
     Value: !Ref TablePrefix
   DeploymentRegion:
     Description: Region passed to the Region parameter
-    Value: !Ref Region
+    Value: !Ref AWS::Region

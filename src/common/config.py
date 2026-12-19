@@ -77,3 +77,16 @@ def get_parser_model_id() -> str | None:
     """
     raw = os.environ.get("PARSER_MODEL_ID", "").strip()
     return raw or None
+
+
+# Local demo uses the short profile from docs/WORKFLOW.md by default.
+def local_timeouts():
+    demo = os.getenv("DEMO_SPEED", "1") == "1"
+    return {
+        "offered": 10 if demo else 600,
+        "claimed": 8 if demo else 2700,
+        "picked_up": 12 if demo else 10800,
+    }
+
+
+LOCAL_ROUNDS = (("Asha", "Kabir", "Meera"), ("Ravi", "Nisha", "Dev"), ("Isha", "Aman", "Sana"))

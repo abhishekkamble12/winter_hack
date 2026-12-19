@@ -2,7 +2,17 @@
 
 This is the cross-editor handoff file. Every agent session ends by updating this page (AGENTS.md session protocol). Keep entries terse; detail belongs in the referenced doc.
 
-## Status board
+## Telegram and Step Functions integration, 19 December 2026
+
+The production integration uses three Lambda functions, a Standard callback state machine and SSM SecureStrings. The SAM build, template validation, Ruff and 90 tests passed. The integration test uses Moto, mocked Telegram transport and mocked Step Functions calls. Live deployment remains blocked by InvalidClientTokenId on the configured AWS profile. No real bot registration or messages occurred. See [the setup guide](TELEGRAM_SETUP.md).
+
+## Local integration update, 19 December 2026
+
+The local dashboard supports review through delivery with a simulated volunteer selector. Dispatch reserves the offer, matching accounts for active tasks, and cancellation releases unclaimed reservations. The assigned volunteer confirms pickup and delivery. The browser walkthrough verified cancellation, a conflicting claim and delivery of 15 blankets. All 87 Python tests, Ruff and the Vite production build passed. The local database is temporary.
+
+All ten dashboard routes work locally. The browser walkthrough verified a quantity change, escalation after three rounds and completion by a replacement volunteer after a missed pickup. Real Telegram and AWS deployment remain open. The local simulator uses the coordinator key and local synthetic identities. It does not exercise a real Telegram webhook or Step Functions execution.
+
+## Earlier status board
 
 | Area | Status | Notes |
 |---|---|---|

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from parser import service
-from parser.schema import ParseResult, ParsedItem
+from parser.schema import ParsedItem, ParseResult
 
 
 def test_bedrock_selected_when_configured_and_falls_back_on_failure(monkeypatch: Any) -> None:

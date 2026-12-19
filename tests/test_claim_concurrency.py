@@ -59,9 +59,17 @@ def test_claim_concurrency_single_winner(ddb: Any) -> None:
     lease_expires_at = NOW + timedelta(minutes=10)
     barrier = threading.Barrier(WORKERS)
 
+    # Moto can lose increments inside a single UpdateItem under thread contention.
+    # Serialize each mock database operation, leaving claim attempts concurrent.
+    database = threading.Lock()
+
+    class AtomicMotoClient:
+        def update_item(self, **kwargs):
+            with database:
+                return ddb.update_item(**kwargs)
+
     def attempt(index: int) -> ClaimResult:
-        # Each worker gets its own client; moto shares the mocked backend.
-        worker_client = boto3.client("dynamodb", region_name="ap-south-1")
+        worker_client = AtomicMotoClient()
         barrier.wait(timeout=10)
         return claim_task(
             TASK_ID,

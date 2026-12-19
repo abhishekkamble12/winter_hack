@@ -17,7 +17,9 @@ def _now_iso() -> str:
     return datetime.now(IST).isoformat(timespec="seconds")
 
 
-def wf_init(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_init(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     ddb = get_dynamodb_client(client)
     task = get_item(ddb, get_table_name("Tasks"), {"taskId": task_id})
@@ -26,7 +28,9 @@ def wf_init(event: dict[str, Any], _context: Any = None, *, client: Any | None =
     return {"taskId": task_id, "attempt": int(task.get("attempt", 1))}
 
 
-def wf_offer(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_offer(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     task_token = str(event["taskToken"])
     ddb = get_dynamodb_client(client)
@@ -46,7 +50,9 @@ def wf_offer(event: dict[str, Any], _context: Any = None, *, client: Any | None 
     return {"taskId": task_id, "phase": "claim"}
 
 
-def wf_widen(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_widen(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     ddb = get_dynamodb_client(client)
     res = ddb.update_item(
@@ -65,7 +71,9 @@ def wf_widen(event: dict[str, Any], _context: Any = None, *, client: Any | None 
     return {"taskId": task_id, "attempt": new_attempt}
 
 
-def wf_pickup(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_pickup(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     task_token = str(event["taskToken"])
     ddb = get_dynamodb_client(client)
@@ -84,7 +92,9 @@ def wf_pickup(event: dict[str, Any], _context: Any = None, *, client: Any | None
     return {"taskId": task_id, "phase": "pickup"}
 
 
-def wf_release(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_release(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     ddb = get_dynamodb_client(client)
     try:
@@ -103,8 +113,9 @@ def wf_release(event: dict[str, Any], _context: Any = None, *, client: Any | Non
         )
         ddb.update_item(
             TableName=get_table_name("Stats"),
-            Key={"statKey": {"S": "global"}},
-            UpdateExpression="ADD autoReassigned :one",
+            Key={"counterName": {"S": "autoReassigned"}},
+            UpdateExpression="ADD #v :one",
+            ExpressionAttributeNames={"#v": "value"},
             ExpressionAttributeValues={":one": {"N": "1"}},
         )
     except ClientError as exc:
@@ -113,7 +124,9 @@ def wf_release(event: dict[str, Any], _context: Any = None, *, client: Any | Non
     return {"taskId": task_id, "status": "reassigning"}
 
 
-def wf_delivery(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_delivery(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     task_token = str(event["taskToken"])
     ddb = get_dynamodb_client(client)
@@ -132,7 +145,9 @@ def wf_delivery(event: dict[str, Any], _context: Any = None, *, client: Any | No
     return {"taskId": task_id, "phase": "delivery"}
 
 
-def wf_finalize(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_finalize(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     ddb = get_dynamodb_client(client)
     tasks_table = get_table_name("Tasks")
@@ -144,6 +159,11 @@ def wf_finalize(event: dict[str, Any], _context: Any = None, *, client: Any | No
         raise RuntimeError(f"Task {task_id} not found")
     qty = int(task["qty"])
     request_id = str(task["requestId"])
+    volunteer = event.get("deliveredBy", task.get("claimedBy"))
+    request = get_item(ddb, items_table, {"itemId": request_id})
+    if not request or not volunteer or qty < 1 or request["qtyRemaining"] < qty:
+        raise ValueError("Invalid delivery")
+    remaining = int(request["qtyRemaining"]) - qty
 
     ddb.transact_write_items(
         TransactItems=[
@@ -151,11 +171,13 @@ def wf_finalize(event: dict[str, Any], _context: Any = None, *, client: Any | No
                 "Update": {
                     "TableName": tasks_table,
                     "Key": {"taskId": {"S": task_id}},
-                    "UpdateExpression": "SET #status = :delivered, updatedAt = :now",
-                    "ConditionExpression": "#status = :picked_up",
-                    "ExpressionAttributeNames": {"#status": "status"},
+                    "UpdateExpression": "SET #status = :delivered, updatedAt = :now, #v = #v + :one",
+                    "ConditionExpression": "#status = :picked_up AND claimedBy = :vol",
+                    "ExpressionAttributeNames": {"#status": "status", "#v": "version"},
                     "ExpressionAttributeValues": {
                         ":delivered": {"S": "delivered"},
+                        ":vol": {"S": volunteer},
+                        ":one": {"N": "1"},
                         ":picked_up": {"S": "picked_up"},
                         ":now": {"S": _now_iso()},
                     },
@@ -165,28 +187,39 @@ def wf_finalize(event: dict[str, Any], _context: Any = None, *, client: Any | No
                 "Update": {
                     "TableName": items_table,
                     "Key": {"itemId": {"S": request_id}},
-                    "UpdateExpression": "SET qtyRemaining = qtyRemaining - :qty",
-                    "ConditionExpression": "qtyRemaining >= :qty",
-                    "ExpressionAttributeValues": {":qty": {"N": str(qty)}},
-                }
-            },
-            {
-                "Update": {
-                    "TableName": stats_table,
-                    "Key": {"statKey": {"S": "global"}},
-                    "UpdateExpression": "ADD peopleCovered :qty, deliveries :one",
+                    "UpdateExpression": "SET qtyRemaining = :left, #status = :next, #v = #v + :one",
+                    "ConditionExpression": "qtyRemaining = :before AND #status IN (:open, :partial)",
+                    "ExpressionAttributeNames": {"#status": "status", "#v": "version"},
                     "ExpressionAttributeValues": {
-                        ":qty": {"N": str(qty)},
+                        ":left": {"N": str(remaining)},
+                        ":before": {"N": str(request["qtyRemaining"])},
+                        ":next": {"S": "fulfilled" if remaining == 0 else "partially_assigned"},
+                        ":open": {"S": "open"},
+                        ":partial": {"S": "partially_assigned"},
                         ":one": {"N": "1"},
                     },
                 }
             },
+            *[
+                {
+                    "Update": {
+                        "TableName": stats_table,
+                        "Key": {"counterName": {"S": counter}},
+                        "UpdateExpression": "ADD #v :amount",
+                        "ExpressionAttributeNames": {"#v": "value"},
+                        "ExpressionAttributeValues": {":amount": {"N": str(amount)}},
+                    }
+                }
+                for counter, amount in (("peopleCovered", qty), ("deliveries", 1))
+            ],
         ]
     )
     return {"taskId": task_id, "status": "delivered"}
 
 
-def wf_escalate(event: dict[str, Any], _context: Any = None, *, client: Any | None = None) -> dict[str, Any]:
+def wf_escalate(
+    event: dict[str, Any], _context: Any = None, *, client: Any | None = None
+) -> dict[str, Any]:
     task_id = str(event["taskId"])
     ddb = get_dynamodb_client(client)
     ddb.update_item(

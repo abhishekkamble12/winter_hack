@@ -1,5 +1,7 @@
 ﻿# WORKFLOW - Step Functions design (Standard)
 
+For the implemented integration, see [setup and verification](TELEGRAM_SETUP.md) and [the executable state machine](../workflow.asl.json). This document describes the original design and includes planned behavior.
+
 One execution per Task. Human callbacks arrive from Telegram through `waitForTaskToken` integrations; tokens are persisted on the Task item per phase (`tokens.claim/pickup/delivery`) and never leave the backend (SPEC_REVIEW items 3-4). All timing comes from the config profile (section 4); the state machine definition carries no inline literals beyond resolved substitutions.
 
 ## 1. States

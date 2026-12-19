@@ -1,70 +1,114 @@
 # Blanket Run
 
-Volunteer blanket-drive coordination: messy multilingual donation messages in, a live board, and a durable task workflow with atomic Telegram claims and timeout-based reassignment. **Status: early T01 skeleton.** Most of the product is planned, not built. This README claims only what exists in the repository and passes tests today; everything else is marked **Planned**.
+Blanket Run helps volunteer groups organize winter donations. The goal is to turn scattered messages about blankets and jackets into a list of pickups and deliveries.
 
-- Source of truth (normalized): `docs/BLUEPRINT.md`
-- Architecture: `docs/ARCHITECTURE.md`
-- Build plan and schedule: `docs/ROADMAP.md`
-- Agent contract: `AGENTS.md`
-- Status board and M1–M8 evidence table: `docs/PROGRESS.md`
+## Project status
 
-## What exists today
+The local dashboard supports message review, matching, dispatch, cancellation, volunteer claims, pickup and delivery. All ten dashboard routes work locally, including proposal editing. The local launcher still uses simulated volunteers. The Telegram bot and AWS Step Functions integration is implemented and tested offline. Live deployment and bot registration are pending.
 
-| Area | Implemented today | Evidence |
-|---|---|---|
-| API Lambda (`src/api/handler.py`) | `GET /board` returns HTTP `200` with an empty grouped board: every Item status key and every Task status key is present as `[]`, plus an IST `generatedAt` timestamp. The `tokens` field is never serialized. The other nine dashboard routes are stubs returning `501 {"error":"not_implemented"}`; unknown routes return `404 {"error":"not_found"}`. **No coordinator-key auth and no CORS.** | `tests/test_board_empty.py` |
-| Claim core (`src/common/claim.py`) | Offline helpers using a single conditional `UpdateItem`: atomic `offered → claimed` claim, rejected claims increment `Stats.doubleClaimsPrevented` with atomic `ADD`, and lease-expired `claimed → reassigning` release increments `autoReassigned` only on success. Illegal transition pairs are rejected in code. **Not yet wired to Telegram, API, or the workflow.** `scripts/claim_race.py` is the live 20-way race script (env `TABLE_NAME`), **not yet run against a deployed stack.** | `tests/test_claim.py`; `tests/test_claim_concurrency.py` (moto, 20 parallel claims) |
-| SAM template (`template.yaml`) | Six on-demand DynamoDB tables (`Items`, `Tasks`, `Volunteers`, `Locations`, `Stats`, `ProcessedUpdates`) with the keys/GSIs from `docs/DATA_MODEL.md`; one Python 3.12 `api` Lambda; an HTTP API with 10 dashboard routes; one scoped IAM role (no wildcard actions or resources); one CloudWatch log group. No state machine resource. **Never deployed.** | `tests/test_template.py`; `cfn-lint template.yaml` (offline checks only) |
-| Dashboard (`web/`) | React/Vite coordinator UI wired to `VITE_API_BASE_URL` with runtime `X-Coordinator-Key` input, empty/loading/error states, paste-messages ingest box, review queue (`approve`/`edit`/`reject` with `needsReview` pins), 4-column board, and counter strip. Built cleanly (`tsc && vite build`); not yet hosted. | `web/src/App.tsx`; `web/src/api/client.ts` |
-| Parser (`src/parser/`) | Rule-based fallback parser (`src/parser/fallback.py`), guardrails (`src/parser/guardrails.py`), pydantic schema (`src/parser/schema.py`), Bedrock + Strands parser (`src/parser/bedrock_strands.py` behind `PARSER_MODE`/`PARSER_MODEL_ID` with automatic fallback), and prompt-injection tests. | `tests/test_parser_fallback.py` (13 passed); `tests/test_parser_guardrails.py` + `tests/test_parser_schema.py` (21 passed); `tests/test_parser_bedrock.py` (2 passed); `tests/test_prompt_injection.py` (1 passed) |
-| Core loop (`src/api/`, `src/workflow/`, `src/telegram/`) | `POST /ingest` + `/items/{itemId}/{approve,reject}`, deterministic matching (`src/api/match.py`), atomic task dispatch (`src/api/dispatch.py`), Step Functions lifecycle handlers (`src/workflow/handlers.py`), and Telegram webhook (`src/telegram/webhook.py`) with secret-token auth and `ProcessedUpdates` dedupe. | `tests/test_ingest_review.py` (2 passed); `tests/test_match.py` (1 passed); `tests/test_dispatch.py` (1 passed); `tests/test_workflow.py` (3 passed); `tests/test_telegram_webhook.py` (2 passed) — **46 passed in 6.33s** |
-| Tooling | `make lint` runs `ruff check src tests scripts`; `make test` runs `pytest` and fails if tests fail, error, or are missing. `make eval` and `make demo-seed` are not implemented and exit non-zero. | `Makefile`, `pyproject.toml`, `tests/` |
-| Deployment | **Not deployed.** No AWS stack, no API URL, no stack outputs. The SAM CLI is not installed in the development environment. | `docs/PROGRESS.md` blockers |
+See the [Telegram and AWS setup guide](docs/TELEGRAM_SETUP.md) for secure configuration, deployment and the live test checklist.
 
-## Planned (not implemented yet)
+## How it works locally
 
-- **M1 — Ingest, parse, review:** `POST /ingest`, Bedrock/Strands parser and rule-based fallback, pydantic validation, confidence gating and `needsReview`, `PATCH /items/{itemId}`, approve/reject persistence.
-- **M2 — Locations and gazetteer:** seeded synthetic shelter/area list (~15 areas with lat/lon and aliases), deterministic alias matching, haversine distance.
-- **M3 — Matching proposals:** `POST /match/run`, deterministic urgency/distance proposals with quantity splits, edit/cancel proposals.
-- **M4 — Telegram dispatch and claim wiring:** volunteer registration, dispatch to top-K volunteers, Claim button, callback -> claim core, next-task offer, and workflow token handoff. The offline atomic claim/release core exists (see table above); Telegram and dispatch are not built.
-- **M5 — Step Functions workflow:** claim/pickup/delivery timeouts, widen/re-offer, automatic reassignment, escalation, delivery finalization, processed-update idempotency.
-- **M6 — Live dashboard and counters:** dashboard wired to the API, `GET /stats`, people-covered, double-claims-prevented, auto-reassigned, and deliveries counters. Today only the empty `/board` route and a mock UI exist.
-- **M7 — Deployment and hosting:** first SAM deploy with recorded region/stack and `/board` `200` evidence, Amplify Hosting deploy, rendered architecture diagram, clean-checkout deploy verification.
-- **M8 — Tests and parser evaluation:** full `docs/TEST_PLAN.md` suite, gold-set parser evaluation in `eval/results.md`, demo seed script.
-- **Security:** `X-Coordinator-Key` enforcement on dashboard routes, CORS for the dashboard origin, SSM/Secrets Manager wiring, review of `rawText` exposure.
-- **Demo:** demo-speed configuration, recorded demo video, writeup (`docs/DEMO_SCRIPT.md`, `docs/SUBMISSION.md`).
+1. A coordinator pastes donation offers and shelter requests into the dashboard.
+2. Blanket Run reads each message and extracts details such as the item, quantity, and location. The coordinator checks anything unclear.
+3. The system suggests matches based on urgency and distance.
+4. The coordinator dispatches a proposal. One simulated volunteer claims the task and confirms pickup and delivery. The local server checks deadlines even if the browser is closed.
+5. The dashboard tracks deliveries and estimates how many people received help. It counts one delivered item as one person helped.
 
-> Planned AWS services (not in the template yet): Step Functions, Amazon Bedrock via Strands Agents, Telegram Bot API, Amplify Hosting. What is in the template today: AWS SAM, Lambda, API Gateway HTTP API, DynamoDB, CloudWatch Logs.
+## Progress against the project plan
 
-## Local checks
+| Requirement | What works or exists | What remains |
+| --- | --- | --- |
+| M1. Read and review messages | The rule-based parser extracts donation details and flags uncertain results. Coordinators can edit, approve or reject pending items. | Verify live Bedrock parsing. |
+| M2. Recognize locations | The project includes 15 synthetic locations with coordinates and code to match alternate names. | Load the locations into the deployed system and verify lookups. |
+| M3. Match offers to requests | The matching code sorts requests by deadline, ranks offers by distance and splits quantities. Coordinators can edit proposals before dispatch. | Verify matching and edits on AWS. |
+| M4. Claim a pickup | Local dispatch reserves items. Only one volunteer can claim a pickup. Cancellation before claim releases the reservation. | Register the deployed webhook and verify claims with a dedicated test bot. |
+| M5. Handle missed pickups | Local countdowns trigger new volunteer rounds, missed pickup reassignment and escalation. | Run the packaged Standard workflow on AWS and verify automatic reassignment. |
+| M6. Show live progress | The board and counters read from local DynamoDB tables simulated by Moto. | Verify updates from real Telegram callbacks. |
+| M7. Deploy on AWS | SAM packages the API, webhook, workflow worker, location data, six DynamoDB tables and a Standard state machine. | Provision SSM parameters, deploy and verify the service, then host the dashboard. |
+| M8. Test the system | Local tests cover parsing, claims, the API and the infrastructure template. | Publish accuracy results for 40 to 50 labeled messages. |
 
-```bash
+## Run locally
+
+Start in the folder that contains this README.
+
+### Run both servers on Windows
+
+For a fresh checkout, use Python 3.12, Node.js and npm. Run these commands once in PowerShell.
+
+```powershell
+py -3.12 -m venv .venv/local
+.\.venv\local\Scripts\python.exe -m pip install -r requirements-dev.txt
+npm ci --prefix web
+```
+
+Once the dependencies are installed, start both servers with one command.
+
+```powershell
+.\.venv\local\Scripts\python.exe scripts/local.py
+```
+
+Open the [dashboard](http://127.0.0.1:5173/) and enter `local` as the coordinator key. Choose **Load sample**, then **Parse to Review**. Approve both items and select **Find matches**. You should see a proposal for 15 blankets.
+
+### Edit a proposal
+
+Before dispatch, choose **Edit proposal** to change the offer, request or quantity. Select **Save changes**. The items must match in kind and have overlapping time windows. The quantity must fit both sides after other proposals and reservations are accounted for. Dispatched tasks cannot be edited.
+
+### Try automatic reassignment
+
+The launcher uses short demo timers by default. For longer testing sessions, set `$env:DEMO_SPEED='0'` in PowerShell before starting the launcher.
+
+| Stage | Demo | Longer profile | What happens when time runs out |
+| --- | --- | --- | --- |
+| Claim | 10 seconds | 10 minutes | Offer the task to the next volunteer group. |
+| Pickup | 8 seconds | 45 minutes | Release the claim and offer the reserved items to the next group. |
+| Delivery | 12 seconds | 3 hours | Flag the delivery for coordinator review. Keep the stock reserved. |
+
+Dispatch a proposal and claim it as **Asha**. Wait for the pickup countdown to expire. Select **Ravi** in round two, then claim, pick up and deliver. Asha can no longer complete that task. After three unsuccessful rounds, the coordinator can cancel the escalated task if the items have not been picked up. The simulator uses fixed groups of three synthetic volunteers.
+
+### Try a delivery
+
+1. Select **Dispatch** on a proposal. To test cancellation, choose **Cancel** before anyone claims it, then **Find matches** and **Dispatch** again. Cancelling a proposal before dispatch leaves stock unchanged.
+2. Choose **Asha** in **Simulated volunteer** and select **Claim**.
+3. Switch to **Kabir** and select **Try claim**. Asha keeps the task and the blocked claim counter increases.
+4. Switch back to **Asha**, select **Confirm pickup**, then **Confirm delivery**. Only the assigned volunteer can complete these steps.
+5. Check the delivered card and counters. The sample adds one delivery and 15 people covered. A repeated delivery confirmation cannot count the same task twice.
+
+The launcher uses a rule-based parser and temporary tables. Refreshing the page keeps the data. Stopping the launcher clears it. Use Ctrl+C in the launcher terminal to stop both servers. The API at `http://127.0.0.1:3000` requires the `X-Coordinator-Key` header on all dashboard routes.
+
+### Check the backend
+
+Use a Python 3.12 virtual environment. These checks run locally without AWS credentials.
+
+```sh
 python -m pip install -r requirements-dev.txt
-make lint
-make test
-```
-
-`make lint` and `make test` require GNU make. Without make, run the same checks directly:
-
-```bash
 python -m ruff check src tests scripts
-python -m pytest
+python -m pytest --disable-plugin-autoload --continue-on-collection-errors -q
 ```
 
-Both commands run offline; no AWS credentials are needed. There are no deployed-stack tests yet.
+The test command disables external pytest plugins and runs the available tests even when some files cannot load.
 
-## Deploy (planned — not yet run)
+### Start only the dashboard
 
-Deployment has never been executed and is not verified. The template exists and passes offline contract tests and `cfn-lint`, but `sam build`, `sam deploy`, and the output `ApiEndpoint` have not been run or checked against AWS. This section will list the verified commands and recorded region/stack outputs once the first deploy happens; until then, treat any deploy procedure as unverified.
+With Node.js and npm installed, run the following commands.
 
-## Demo data disclaimer
+```sh
+cd web
+npm ci
+npm run dev
+```
 
-All shelters, areas, volunteers, and messages used in the web mock, tests, and future demos are **synthetic** unless explicitly labeled otherwise. No real personal data is stored.
+Open the local address printed by Vite. This starts only the dashboard. It looks for the API at `http://localhost:3000` by default. To use another address, set `VITE_API_BASE_URL` in `web/.env.local` before starting Vite. Without a running API, the dashboard will show a connection error.
 
-## AI tools
+## Project guides
 
-AI coding assistants were used to draft code, tests, and documentation. The disclosure checklist is maintained in `docs/SUBMISSION.md` and will be completed before submission.
+- [Project goals and requirements](docs/BLUEPRINT.md)
+- [How the system fits together](docs/ARCHITECTURE.md)
+- [Task workflow](docs/WORKFLOW.md)
+- [Test plan](docs/TEST_PLAN.md)
+- [Submission checklist](docs/SUBMISSION.md)
 
-## License & credits
+## Demo data and AI use
 
-To be filled at submission time; credit and license anything the team did not write (see `docs/SUBMISSION.md`).
+The sample shelters, volunteers, and messages are fictional. AI coding assistants helped write code, tests, and documentation.

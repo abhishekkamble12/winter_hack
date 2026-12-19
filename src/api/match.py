@@ -8,7 +8,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from common.config import get_table_name
-from common.dynamo import deserialize_item, get_dynamodb_client, put_item
+from common.dynamo import get_dynamodb_client, put_item, rows_by_status
 from parser.locations import get_approved_locations
 
 IST = timezone(timedelta(hours=5, minutes=30), name="IST")
@@ -24,14 +24,15 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
 
 
 def _query_by_status(ddb: Any, table_name: str, status: str) -> list[dict[str, Any]]:
-    res = ddb.query(
-        TableName=table_name,
-        IndexName="status-window-index",
-        KeyConditionExpression="#s = :s",
-        ExpressionAttributeNames={"#s": "status"},
-        ExpressionAttributeValues={":s": {"S": status}},
-    )
-    return [deserialize_item(row) for row in res.get("Items", [])]
+    return list(rows_by_status(ddb, table_name, "status-window-index", status))
+
+
+def _overlap(a, b):
+    for left, right in ((a, b), (b, a)):
+        start, end = left.get("windowStart"), right.get("windowEnd")
+        if start and end and datetime.fromisoformat(start) > datetime.fromisoformat(end):
+            return False
+    return True
 
 
 def run_matching(
@@ -47,11 +48,32 @@ def run_matching(
     candidates = _query_by_status(ddb, items_table, "open") + _query_by_status(
         ddb, items_table, "partially_assigned"
     )
-    offers = [it for it in candidates if it.get("type") == "offer" and int(it.get("qtyRemaining", 0)) > 0]
-    requests = [it for it in candidates if it.get("type") == "request" and int(it.get("qtyRemaining", 0)) > 0]
+    offers = [
+        it for it in candidates if it.get("type") == "offer" and int(it.get("qtyRemaining", 0)) > 0
+    ]
+    requests = [
+        it
+        for it in candidates
+        if it.get("type") == "request" and int(it.get("qtyRemaining", 0)) > 0
+    ]
 
-    # Deterministic sort: earliest windowEnd first, then itemId
-    requests.sort(key=lambda r: (str(r.get("windowEnd") or "9999"), str(r["itemId"])))
+    # Outstanding proposals already account for part of the available supply and demand.
+    by_id = {row["itemId"]: row for row in candidates}
+    for task in rows_by_status(ddb, tasks_table, "status-lease-index", "proposed"):
+        for field in ("offerId", "requestId"):
+            if task[field] in by_id:
+                by_id[task[field]]["qtyRemaining"] -= task["qty"]
+
+    # Dispatch reserves the offer immediately. Demand stays outstanding until delivery.
+    for state in ("offered", "claimed", "picked_up", "reassigning", "escalated"):
+        for task in rows_by_status(ddb, tasks_table, "status-lease-index", state):
+            if task["requestId"] in by_id:
+                by_id[task["requestId"]]["qtyRemaining"] -= task["qty"]
+
+    # Earliest deadline first, then largest outstanding request.
+    requests.sort(
+        key=lambda r: (str(r.get("windowEnd") or "9999"), -int(r["qtyRemaining"]), str(r["itemId"]))
+    )
     offers.sort(key=lambda o: (str(o.get("windowEnd") or "9999"), str(o["itemId"])))
 
     loc_map = {loc.locationId: loc for loc in get_approved_locations()}
@@ -64,11 +86,14 @@ def run_matching(
         req_loc = loc_map.get(str(req.get("locationId") or ""))
 
         compatible = [
-            o for o in offers
-            if o.get("itemKind") == req.get("itemKind") and offer_rem[str(o["itemId"])] > 0
+            o
+            for o in offers
+            if o.get("itemKind") == req.get("itemKind")
+            and offer_rem[str(o["itemId"])] > 0
+            and _overlap(o, req)
         ]
 
-        def _offer_key(o: dict[str, Any]) -> tuple[float, str]:
+        def _offer_key(o: dict[str, Any], req_loc=req_loc) -> tuple[float, str]:
             off_loc = loc_map.get(str(o.get("locationId") or ""))
             dist = (
                 _haversine_km(req_loc.lat, req_loc.lon, off_loc.lat, off_loc.lon)
@@ -123,6 +148,7 @@ def run_matching(
                         "status": "proposed",
                         "claimedBy": None,
                         "attempt": 0,
+                        "leaseExpiresAt": "~",  # Index unclaimed tasks until a real lease is set.
                         "offeredTo": [],
                         "tokens": {},
                         "createdAt": now_iso,

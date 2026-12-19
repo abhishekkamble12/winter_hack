@@ -56,6 +56,9 @@ def test_webhook_dedupes_and_drives_claim_pickup_delivery(ddb_env: Any) -> None:
             "qty": 10,
             "status": "offered",
             "attempt": 1,
+            "nonce": "n1",
+            "offeredTo": ["555"],
+            "leaseExpiresAt": "2099-01-01T00:00:00+00:00",
             "tokens": {"claim": "tok_c", "pickup": "tok_p", "delivery": "tok_d"},
             "version": 1,
         },
@@ -94,6 +97,13 @@ def test_webhook_dedupes_and_drives_claim_pickup_delivery(ddb_env: Any) -> None:
     assert s_dup == 200
     assert b_dup["deduped"] is True
 
+    # A new phase replaces its button nonce.
+    ddb_env.update_item(
+        TableName="blanket-run-tg-Tasks",
+        Key={"taskId": {"S": "tk_tg1"}},
+        UpdateExpression="SET nonce = :n",
+        ExpressionAttributeValues={":n": {"S": "n2"}},
+    )
     # 3. Pickup callback
     s2, _ = handle_telegram_webhook(
         {

@@ -25,7 +25,7 @@ class IllegalTransitionError(ValueError):
 
 TASK_TRANSITIONS: dict[str, frozenset[str]] = {
     "proposed": frozenset({"offered", "cancelled"}),
-    "offered": frozenset({"claimed", "escalated"}),
+    "offered": frozenset({"claimed", "escalated", "cancelled"}),
     "claimed": frozenset({"picked_up", "reassigning", "escalated"}),
     "picked_up": frozenset({"delivered", "escalated"}),
     "reassigning": frozenset({"offered"}),
