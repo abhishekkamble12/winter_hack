@@ -1,4 +1,4 @@
-"""Dispatch route: reserve offer qty, transition Task proposed -> offered, start workflow."""
+"""Reserve supply and demand together before starting a delivery workflow."""
 
 from __future__ import annotations
 
@@ -11,8 +11,26 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from api.tasks import cancel_task
 from common.config import LOCAL_ROUNDS, get_table_name
-from common.dynamo import get_dynamodb_client, get_item
+from common.dynamo import deserialize_item, get_dynamodb_client, get_item, serialize_item
 from workflow.local import deadline
+
+
+def _has_legacy_delivery(ddb, table, request_id):
+    # Older tasks did not reserve demand. Let those finish or be cancelled first.
+    pages = ddb.get_paginator("query").paginate(
+        TableName=table,
+        IndexName="request-id-index",
+        KeyConditionExpression="requestId = :id",
+        ExpressionAttributeValues=serialize_item({":id": request_id}),
+    )
+    for page in pages:
+        for raw in page["Items"]:
+            task = deserialize_item(raw)
+            if task["status"] not in {"proposed", "cancelled", "delivered"} and not task.get(
+                "demandReserved"
+            ):
+                return True
+    return False
 
 
 def dispatch_task(
@@ -21,7 +39,7 @@ def dispatch_task(
     client: Any | None = None,
     sfn_client: Any | None = None,
 ) -> tuple[int, dict[str, Any]]:
-    """Atomically reserve offer qty and move Task proposed -> offered."""
+    """Atomically reserve both parents and move the proposal to offered."""
     ddb = get_dynamodb_client(client)
     tasks_table = get_table_name("Tasks")
     items_table = get_table_name("Items")
@@ -35,8 +53,15 @@ def dispatch_task(
     offer_id = str(task["offerId"])
     qty = int(task["qty"])
     offer = get_item(ddb, items_table, {"itemId": offer_id})
-    if not offer or int(offer.get("qtyRemaining", 0)) < qty:
+    if qty < 1 or not offer or int(offer.get("qtyRemaining", 0)) < qty:
         return 409, {"error": "insufficient_quantity"}
+
+    request_id = task["requestId"]
+    request = get_item(ddb, items_table, {"itemId": request_id})
+    if not request or request["qtyRemaining"] - request.get("qtyReserved", 0) < qty:
+        return 409, {"error": "insufficient_quantity"}
+    if "qtyReserved" not in request and _has_legacy_delivery(ddb, tasks_table, request_id):
+        return 409, {"error": "legacy_delivery_pending"}
 
     new_remaining = int(offer["qtyRemaining"]) - qty
     new_offer_status = "fulfilled" if new_remaining == 0 else "partially_assigned"
@@ -62,8 +87,8 @@ def dispatch_task(
                         "TableName": tasks_table,
                         "Key": {"taskId": {"S": task_id}},
                         "UpdateExpression": (
-                            "SET #status = :offered, attempt = :one, #version = #version + :one"
-                            + timing
+                            "SET #status = :offered, attempt = :one, #version = #version + :one, "
+                            "demandReserved = :yes" + timing
                         ),
                         "ConditionExpression": "#status = :proposed AND #version = :expected",
                         "ExpressionAttributeNames": {
@@ -72,6 +97,7 @@ def dispatch_task(
                         },
                         "ExpressionAttributeValues": {
                             **values,
+                            ":yes": {"BOOL": True},
                             ":expected": {"N": str(task["version"])},
                             ":offered": {"S": "offered"},
                             ":proposed": {"S": "proposed"},
@@ -100,6 +126,35 @@ def dispatch_task(
                             ":new_status": {"S": new_offer_status},
                             ":one": {"N": "1"},
                         },
+                    }
+                },
+                {
+                    "Update": {
+                        "TableName": items_table,
+                        "Key": serialize_item({"itemId": request_id}),
+                        "UpdateExpression": (
+                            "SET qtyReserved = if_not_exists(qtyReserved, :zero) + :qty, "
+                            "#v = #v + :one"
+                        ),
+                        "ConditionExpression": (
+                            "#v = :version AND #s IN (:open, :partial) AND #t = :request "
+                            "AND qtyRemaining = :before AND "
+                            "(attribute_not_exists(qtyReserved) OR qtyReserved <= :limit)"
+                        ),
+                        "ExpressionAttributeNames": {"#v": "version", "#s": "status", "#t": "type"},
+                        "ExpressionAttributeValues": serialize_item(
+                            {
+                                ":version": request["version"],
+                                ":before": request["qtyRemaining"],
+                                ":limit": request["qtyRemaining"] - qty,
+                                ":qty": qty,
+                                ":zero": 0,
+                                ":one": 1,
+                                ":open": "open",
+                                ":partial": "partially_assigned",
+                                ":request": "request",
+                            }
+                        ),
                     }
                 },
             ]

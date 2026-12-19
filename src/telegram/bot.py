@@ -10,7 +10,10 @@ from parser.locations import get_approved_locations
 
 
 def telegram(method, **payload):
-    token = secret("TELEGRAM_BOT_TOKEN")
+    return telegram_request(secret("TELEGRAM_BOT_TOKEN"), method, **payload)
+
+
+def telegram_request(token, method, **payload):
     if not token:
         raise RuntimeError("Bot token missing")
     conn = http.client.HTTPSConnection("api.telegram.org", timeout=4)
@@ -38,7 +41,13 @@ def send(chat, text, buttons=()):
         args["reply_markup"] = {
             "inline_keyboard": [[{"text": title, "callback_data": data}] for title, data in buttons]
         }
-    telegram("sendMessage", **args)
+    message = telegram("sendMessage", **args)
+    if buttons and isinstance(message, dict):
+        keyboard = message.get("reply_markup", {}).get("inline_keyboard", [])
+        actual = [[(b.get("text"), b.get("callback_data")) for b in row] for row in keyboard]
+        if actual != [[button] for button in buttons]:
+            raise RuntimeError("Unexpected Telegram keyboard")
+        print("Telegram keyboard verified")
 
 
 def register(client, message, area_id=None):
@@ -67,6 +76,13 @@ def register(client, message, area_id=None):
         row = get_item(client, table, key)
         if row and row.get("regState") == "name":
             put_item(
-                client, table, {**row, "regState": "complete", "active": True, "name": text[:48]}
+                client, table, {**row, "regState": "complete", "active": False, "name": text[:48]}
             )
-            send(user, "Registered in " + areas[row["areaId"]] + ". Use /stop to pause new offers.")
+            send(
+                user,
+                "Awaiting coordinator approval for "
+                + areas[row["areaId"]]
+                + ". Your volunteer ID is "
+                + user
+                + ". Use /stop to pause offers.",
+            )

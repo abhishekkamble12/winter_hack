@@ -102,6 +102,26 @@ def test_dispatch_claim_pickup_and_confirm_once():
         )
 
 
+def test_partial_reservation_counts_once_through_delivery():
+    from common.dynamo import get_item
+
+    with local_tables() as db:
+        task = proposal()
+        path = "/tasks/" + task
+        edited = call("PATCH", path, {"qty": 6})
+        key = {"itemId": edited["requestId"]}
+        call("POST", path + "/dispatch")
+        assert get_item(db, "blanket-local-Items", key)["qtyReserved"] == 6
+        other = call("POST", "/match/run")["proposals"]
+        assert [proposal["qty"] for proposal in other] == [9]
+        call("PATCH", "/tasks/" + other[0]["taskId"], {"qty": 9})
+        for action in ("claim", "pickup", "delivery"):
+            volunteer(task, action)
+        request = get_item(db, "blanket-local-Items", key)
+        assert (request["qtyReserved"], request["qtyRemaining"]) == (0, 9)
+        assert call("POST", "/match/run")["proposals"] == []
+
+
 def test_cancel_proposed_or_reserved_only_once():
     with local_tables():
         task = proposal()

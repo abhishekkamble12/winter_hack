@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 from common.claim import claim_task
 from common.config import LOCAL_ROUNDS, get_table_name
-from common.dynamo import get_item, serialize_item
+from common.dynamo import CLEAR_CALLBACKS, get_item, serialize_item
 from workflow.handlers import wf_finalize
 from workflow.local import deadline, expire_task
 
@@ -26,7 +26,8 @@ def cancel_task(client, task_id):
             "Update": {
                 "TableName": table,
                 "Key": serialize_item({"taskId": task_id}),
-                "UpdateExpression": "SET #s = :cancelled, #v = #v + :one, updatedAt = :now",
+                "UpdateExpression": "SET #s = :cancelled, #v = #v + :one, updatedAt = :now"
+                + CLEAR_CALLBACKS,
                 "ConditionExpression": "#s = :previous AND #v = :version",
                 "ExpressionAttributeNames": {"#s": "status", "#v": "version"},
                 "ExpressionAttributeValues": serialize_item(
@@ -70,6 +71,21 @@ def cancel_task(client, task_id):
                 }
             }
         )
+        if task.get("demandReserved"):
+            writes.append(
+                {
+                    "Update": {
+                        "TableName": items,
+                        "Key": serialize_item({"itemId": task["requestId"]}),
+                        "UpdateExpression": "SET qtyReserved = qtyReserved - :qty, #v = #v + :one",
+                        "ConditionExpression": "qtyReserved >= :qty",
+                        "ExpressionAttributeNames": {"#v": "version"},
+                        "ExpressionAttributeValues": serialize_item(
+                            {":qty": task["qty"], ":one": 1}
+                        ),
+                    }
+                }
+            )
     client.transact_write_items(TransactItems=writes)
     return 200, {"taskId": task_id, "status": "cancelled"}
 

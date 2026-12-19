@@ -4,8 +4,13 @@ import json
 from pathlib import Path
 from unittest.mock import Mock
 
+import pytest
+
 from api.handler import lambda_handler
+from common.config import get_table_name
+from common.dynamo import get_item
 from scripts.local_tables import local_tables
+from scripts.telegram_setup import approve
 from telegram import bot, webhook
 from workflow import cloud
 
@@ -22,7 +27,8 @@ def test_callback_definition():
         assert wait["Catch"][0]["Next"] == "Advance"
 
 
-def test_bot_and_workflow(monkeypatch):
+@pytest.mark.parametrize("confirm_release", [False, True])
+def test_bot_and_workflow(monkeypatch, confirm_release):
     with local_tables() as client, monkeypatch.context() as patch:
         patch.delenv("LOCAL_SIMULATION")
         patch.setenv("TELEGRAM_WEBHOOK_SECRET", "fake-secret")
@@ -78,6 +84,10 @@ def test_bot_and_workflow(monkeypatch):
             area = sent.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["callback_data"]
             button(user + 1, user, area)
             update(user + 2, {"message": {**msg, "text": "Synthetic volunteer"}})
+            assert not get_item(client, get_table_name("Volunteers"), {"volunteerId": str(user)})[
+                "active"
+            ]
+            approve(client, str(user))
         items = api(
             "/ingest",
             {
@@ -102,27 +112,60 @@ def test_bot_and_workflow(monkeypatch):
         current, claim = step(start, "claim")
         assert sent.call_count == 3
         assert button(50, 40, claim)["action"] == "not_assigned"
+        update(91, {"message": {"chat": {"type": "private", "id": 30}, "text": "/stop"}})
+        assert button(92, 30, claim)["action"] == "not_assigned"
         assert button(51, 10, claim)["action"] == "claim"
         assert button(51, 10, claim)["deduped"]
         assert button(52, 20, claim)["action"] == "already_taken"
         current, pickup = step(current, "pickup")
+        assert (
+            sent.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0]["text"]
+            == "Confirm pickup"
+        )
+        release = sent.call_args_list[0].kwargs["reply_markup"]["inline_keyboard"][0][0][
+            "callback_data"
+        ]
+        assert button(93, 10, release.replace("|cant|", "|release|"))["action"] == "expired"
+        assert button(94, 10, release)["action"] == "confirm_release"
+        confirmation = sent.call_args.kwargs["reply_markup"]["inline_keyboard"][0][0][
+            "callback_data"
+        ]
+        assert sfn.send_task_success.call_count == 1
         assert button(53, 20, pickup)["action"] == "not_assigned"
-        # Simulate a missed pickup and a new round for the next volunteer.
+        if confirm_release:
+            assert button(96, 20, confirmation)["action"] == "not_assigned"
+            assert button(97, 10, confirmation)["action"] == "release"
+        # A missed pickup or confirmed release opens a new round.
         current, reoffer = step(current, "claim")
         assert sent.call_count == 1 and sent.call_args.kwargs["chat_id"] == "40"
         assert button(54, 10, pickup)["action"] == "expired"
         assert button(55, 40, reoffer)["action"] == "claim"
         current, pickup = step(current, "pickup")
+        assert button(95, 10, confirmation)["action"] == "expired"
         assert button(56, 40, pickup)["action"] == "pickup"
         current, delivery = step(current, "delivery")
         assert button(57, 10, delivery)["action"] == "not_assigned"
         assert button(58, 40, delivery)["action"] == "delivery"
         assert cloud.handler(current, client=client)["phase"] == "done"
         assert cloud.handler(current, client=client)["phase"] == "done"
-        assert sfn.send_task_success.call_count == 4
+        assert sfn.send_task_success.call_count == 4 + int(confirm_release)
         assert "secret-" not in json.dumps(api("/board"))
         stats = api("/stats")
         assert [
             stats[k]
             for k in ("peopleCovered", "deliveries", "autoReassigned", "doubleClaimsPrevented")
         ] == [15, 1, 1, 1]
+
+
+def test_verify_keyboard(monkeypatch):
+    sent = Mock(
+        return_value={
+            "reply_markup": {
+                "inline_keyboard": [[{"text": "Confirm pickup", "callback_data": "pickup"}]]
+            }
+        }
+    )
+    monkeypatch.setattr(bot, "telegram", sent)
+    bot.send("synthetic", "Test", [("Confirm pickup", "pickup")])
+    with pytest.raises(RuntimeError, match="Unexpected Telegram keyboard"):
+        bot.send("synthetic", "Test", [("Request release", "cant")])

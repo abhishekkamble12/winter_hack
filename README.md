@@ -2,11 +2,11 @@
 
 Blanket Run helps volunteer groups organize winter donations. The goal is to turn scattered messages about blankets and jackets into a list of pickups and deliveries.
 
-## Project status
-
-The local dashboard supports message review, matching, dispatch, cancellation, volunteer claims, pickup and delivery. All ten dashboard routes work locally, including proposal editing. The local launcher still uses simulated volunteers. The Telegram bot and AWS Step Functions integration is implemented and tested offline. Live deployment and bot registration are pending.
+## Hosted dashboard
 
 See the [Telegram and AWS setup guide](docs/TELEGRAM_SETUP.md) for secure configuration, deployment and the live test checklist.
+
+Open the [Mumbai deployment](https://main.d2mcmdercm4his.amplifyapp.com). An authorized coordinator can retrieve the key from the encrypted `/blanket-run/coordinator-key` entry in AWS Systems Manager Parameter Store. Sign in and log out when finished. Reloading clears the session. Keep secrets out of source files, recordings and chat.
 
 ## How it works locally
 
@@ -15,19 +15,6 @@ See the [Telegram and AWS setup guide](docs/TELEGRAM_SETUP.md) for secure config
 3. The system suggests matches based on urgency and distance.
 4. The coordinator dispatches a proposal. One simulated volunteer claims the task and confirms pickup and delivery. The local server checks deadlines even if the browser is closed.
 5. The dashboard tracks deliveries and estimates how many people received help. It counts one delivered item as one person helped.
-
-## Progress against the project plan
-
-| Requirement | What works or exists | What remains |
-| --- | --- | --- |
-| M1. Read and review messages | The rule-based parser extracts donation details and flags uncertain results. Coordinators can edit, approve or reject pending items. | Verify live Bedrock parsing. |
-| M2. Recognize locations | The project includes 15 synthetic locations with coordinates and code to match alternate names. | Load the locations into the deployed system and verify lookups. |
-| M3. Match offers to requests | The matching code sorts requests by deadline, ranks offers by distance and splits quantities. Coordinators can edit proposals before dispatch. | Verify matching and edits on AWS. |
-| M4. Claim a pickup | Local dispatch reserves items. Only one volunteer can claim a pickup. Cancellation before claim releases the reservation. | Register the deployed webhook and verify claims with a dedicated test bot. |
-| M5. Handle missed pickups | Local countdowns trigger new volunteer rounds, missed pickup reassignment and escalation. | Run the packaged Standard workflow on AWS and verify automatic reassignment. |
-| M6. Show live progress | The board and counters read from local DynamoDB tables simulated by Moto. | Verify updates from real Telegram callbacks. |
-| M7. Deploy on AWS | SAM packages the API, webhook, workflow worker, location data, six DynamoDB tables and a Standard state machine. | Provision SSM parameters, deploy and verify the service, then host the dashboard. |
-| M8. Test the system | Local tests cover parsing, claims, the API and the infrastructure template. | Publish accuracy results for 40 to 50 labeled messages. |
 
 ## Run locally
 
@@ -49,7 +36,7 @@ Once the dependencies are installed, start both servers with one command.
 .\.venv\local\Scripts\python.exe scripts/local.py
 ```
 
-Open the [dashboard](http://127.0.0.1:5173/) and enter `local` as the coordinator key. Choose **Load sample**, then **Parse to Review**. Approve both items and select **Find matches**. You should see a proposal for 15 blankets.
+Open the [dashboard](http://127.0.0.1:5173/) and enter `local` as the coordinator key. Select **Sign in**. Choose **Load sample**, then **Parse to Review**. Approve both items and select **Find matches**. You should see a proposal for 15 blankets.
 
 ### Edit a proposal
 

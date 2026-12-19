@@ -1,49 +1,22 @@
-# PROGRESS — status board, decisions log, next up, blockers
+# Blanket Run progress
 
-This is the cross-editor handoff file. Every agent session ends by updating this page (AGENTS.md session protocol). Keep entries terse; detail belongs in the referenced doc.
+## December 19, 2026
 
-## Telegram and Step Functions integration, 19 December 2026
+The blanket-run stack and Amplify dashboard are live in ap-south-1. The hosted app uses the rule-based parser and normal deadlines. Local simulation uses short deadlines and synthetic volunteers.
 
-The production integration uses three Lambda functions, a Standard callback state machine and SSM SecureStrings. The SAM build, template validation, Ruff and 90 tests passed. The integration test uses Moto, mocked Telegram transport and mocked Step Functions calls. Live deployment remains blocked by InvalidClientTokenId on the configured AWS profile. No real bot registration or messages occurred. See [the setup guide](TELEGRAM_SETUP.md).
+| Area | Verification |
+|---|---|
+| Review and locations | AWS accepted two sample records and matched the bundled locations. Bedrock was not used. |
+| Matching and reservations | Edited a proposal from 15 to 12, dispatched it and verified the request reservation in DynamoDB. Cancellation released both sides. |
+| Telegram | One approved tester completed registration, claim, pickup and delivery. The first delivery tap was reported as acknowledged but did not change the stored status. The tester completed the same task using a reissued Telegram button. |
+| Step Functions | AWS confirmed claim, pickup and delivery callbacks on the successful run. The board showed one synthetic delivery of 15 blankets with no outstanding reservation. Two earlier attempts entered reassignment and were cancelled. All three executions finished and none remained active. |
+| Competing claims | In an isolated AWS stack, two synchronized synthetic claims produced one winner and one blocked claim. Repeating the losing claim left the blocked counter at one. |
+| Pickup timeout | Step Functions recorded a timeout in AwaitPickup after the eight-second demo deadline. The fourth synthetic volunteer received round two. The reservation stayed at three blankets, the previous winner’s pickup was rejected, and the replacement completed delivery. Replaying delivery did not increment counters again. |
+| Dashboard | Hosted board, stats and dry-run matching returned 200. Local browser rehearsal covered a blocked claim, missed pickup, reassignment, delivery and logout. |
+| Security | Missing credentials returned 401 on board and webhook. Dashboard key stays in memory. API responses use no-store. npm audit and the five packaged Python dependencies reported no advisories at review time. |
+| Tests | 103 Python tests passed. SAM lint, SAM build, Ruff and TypeScript production build passed. The [evaluation](../eval/REPORT.md) scored 90.2% on 48 synthetic messages. |
 
-## Local integration update, 19 December 2026
-
-The local dashboard supports review through delivery with a simulated volunteer selector. Dispatch reserves the offer, matching accounts for active tasks, and cancellation releases unclaimed reservations. The assigned volunteer confirms pickup and delivery. The browser walkthrough verified cancellation, a conflicting claim and delivery of 15 blankets. All 87 Python tests, Ruff and the Vite production build passed. The local database is temporary.
-
-All ten dashboard routes work locally. The browser walkthrough verified a quantity change, escalation after three rounds and completion by a replacement volunteer after a missed pickup. Real Telegram and AWS deployment remain open. The local simulator uses the coordinator key and local synthetic identities. It does not exercise a real Telegram webhook or Step Functions execution.
-
-## Earlier status board
-
-| Area | Status | Notes |
-|---|---|---|
-| Planning artifacts (docs/) | DONE | Full artifact set current; source normalized in docs/BLUEPRINT.md |
-| Spec review resolutions | ADOPTED | docs/SPEC_REVIEW.md items 1–10 are build-binding |
-| ADRs | ADOPTED | ADR-0001…0006 under docs/DECISIONS/ |
-| Kiro spec pack | DONE | .kiro/specs/blanket-run/{requirements,design,tasks}.md — REQ-M1…M8 + REQ-NFR-*, traceability complete |
-| Ticket pack | DONE | docs/tickets/T01–T14.md, ordered skeleton → core loop → evidence; each self-contained |
-| Session prompts | DONE | docs/PROMPTS.md (ticket-start prompt, handoff prompt, consistency prompt) |
-| Consistency pass | DONE | docs/CONSISTENCY_REPORT.md lists fixes applied and residual ambiguities |
-| Open questions | TRACKED | VERIFY-2, VERIFY-6 CLOSED; VERIFY-1, 3…5, 7…12 OPEN; spike findings in docs/VERIFY.md |
-| Parser spike (`spike/`) | BLOCKED | Strands 1.70.0 script + local schema checks ready; Bedrock Converse blocked by account model authorization (`ValidationException: Operation not allowed`) |
-| Code / template.yaml | IN PROGRESS | T01 files/tests written plus `src/common/claim.py` and `scripts/claim_race.py`; local `pytest` 32 passed (incl. moto 20-way claim race), `ruff` clean, `cfn-lint` clean; `make lint`/`make test` run real tools; guided deploy not run yet (pending user) |
-| M1–M8 (Must-haves) | IN PROGRESS | Per-must-have status and evidence below; T01 awaiting guided deploy + `/board` 200 evidence, then T02 → T14 per .kiro/specs/blanket-run/tasks.md |
-| Should-haves | NOT STARTED | behind all Must-haves (ROADMAP Sat evening) |
-| Event admin (accounts, verification, bot, budget) | NOT STARTED | Thu morning checklist, docs/ROADMAP.md |
-
-### Must-have status (M1–M8)
-
-Status values: `NOT STARTED` / `IN PROGRESS` / `DONE`. Evidence is a test name or command runnable from the repo root; no must-have is `DONE` without passing evidence.
-
-| Must-have | Status | Evidence |
-|---|---|---|
-| M1 — Ingest, parse, review | IN PROGRESS | Rule-based fallback parser + pydantic schema + guardrails pass in `tests/test_parser_*.py` (10 synthetic messages en/hinglish/hi/mr + unknown location); `POST /ingest`, `PATCH /items/{itemId}`, approve/reject still 501 (`tests/test_board_empty.py::test_handler_stubs_remaining_dashboard_routes`); no Bedrock path or gold set yet |
-| M2 — Locations and gazetteer | NOT STARTED | Only the `Locations` table schema exists (`tests/test_template.py::test_six_tables_match_data_model_keys_and_gsis`); no seed script, alias matching, or distance code |
-| M3 — Match proposals | NOT STARTED | `POST /match/run`, `PATCH /tasks/{taskId}`, `POST /tasks/{taskId}/cancel` return 501 (`tests/test_board_empty.py::test_handler_stubs_remaining_dashboard_routes`); no matcher code |
-| M4 — Telegram dispatch and atomic claim | IN PROGRESS | Claim core implemented with single conditional `UpdateItem` (`src/common/claim.py`): claim success/already-claimed/wrong-state and lease-expired release pass in `tests/test_claim.py`; 20-way moto race gives 1 winner, 19 `already_taken`, `doubleClaimsPrevented == 19` in `tests/test_claim_concurrency.py`; `scripts/claim_race.py` ready but not run (no deployed stack). Still missing: Telegram registration/webhook, dispatch route, next-task offer, token handoff (`POST /telegram/webhook` absent, dispatch still 501) |
-| M5 — Step Functions workflow | NOT STARTED | No `AWS::Serverless::StateMachine` resource (`tests/test_template.py::test_http_api_exposes_dashboard_routes_and_one_lambda`); no timeout, token, reassignment, or finalize code |
-| M6 — Dashboard and counters | IN PROGRESS | Empty board works: `GET /board` returns 200 with every status key (`tests/test_board_empty.py::test_handler_get_board_returns_200_with_empty_board`); `web/` is mock-only and not wired to the API; `GET /stats` returns 501 (`tests/test_board_empty.py::test_handler_stubs_remaining_dashboard_routes`); no counter logic |
-| M7 — SAM deploy, README, architecture diagram | IN PROGRESS | Template passes offline contracts (`tests/test_template.py`) and `cfn-lint template.yaml`; README rewritten to claim only existing behavior; deploy never run (no stack/URL), no Amplify hosting, no rendered diagram |
-| M8 — Automated tests and parser eval | IN PROGRESS | `make test` → 32 passed; `make lint` → ruff clean; no gold set or `eval/` harness (`make eval` exits non-zero); tests cover T01 template, empty board, and offline claim/release |
+The isolated run used the deployed Lambda worker and workflow definition with separate DynamoDB tables. The test driver called the webhook handler locally with synthetic button events. Telegram transport was disabled. A previous setup attempt offered the task to nobody because the test assigned a shelter as the volunteer area. We cancelled that attempt and reran with an approved area.
 
 ## Decisions log (append-only; one line each)
 
@@ -71,15 +44,4 @@ Status values: `NOT STARTED` / `IN PROGRESS` / `DONE`. Evidence is a test name o
 
 ## Next up
 
-1. Run the T01 guided deploy with the chosen region (commands in docs/tickets/T01.md once README deploy section is verified); verify `GET /board` returns 200 with all empty status keys and all six tables exist; record actual region/stack names here and commit T01.
-2. T02: extend `src/common/config.py` (already has `TABLE_PREFIX` table-name resolution) with demo-speed profiles, secret resolution, and structured logging; wire SSM reads/secrets IAM and close VERIFY-11.
-3. Close VERIFY-1/3 (Bedrock + Strands + model config) and lock the region when access is enabled — blocks parser path choice (T05).
-4. T03 data layer next, then T04 ∥ T05; close VERIFY-7 before Telegram code (T09), VERIFY-5 (T06), VERIFY-4/9 (T03/T11), VERIFY-12 (T11).
-5. Outreach messages out by Thu 12:30 (validation plan); Friday 10:00 call slot reserved.
-
-## Blockers
-
-- BLOCKER — AWS account owner — enable Bedrock model access/agreement in console (all tested models/profiles return `ValidationException: Operation not allowed`; `authorizationStatus=NOT_AUTHORIZED`, contact verification `UNVERIFIED`) — 2026-12-17. Unblocks parser spike 5-message run and VERIFY-1/3.
-- BLOCKER — user — T01 guided deploy has not run (explicitly deferred); install SAM CLI, run `sam build` + `sam deploy --guided` per docs/tickets/T01.md, verify `/board` 200 and six tables, then record region/stack names and close T01 — 2026-12-17.
-
-(Format: BLOCKER — owner — what unblocks it — date raised.)
+Follow the [Telegram guide](TELEGRAM_SETUP.md) with more consenting testers to verify competing claims and actual timeout handoff between volunteers. Investigate any further mismatch between Telegram acknowledgements and stored state without logging message contents or credentials. Review the [submission checklist](SUBMISSION.md) before publishing.

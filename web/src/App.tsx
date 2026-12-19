@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getApiBaseUrl, type TaskAction } from './api/client';
 import type { Board, ProposalEdit, ItemEdit, ParserKind, Stats, TaskBoardEntry } from './types/api';
 import { BoardColumns } from './views/BoardColumns';
@@ -6,12 +6,11 @@ import { IngestBox } from './views/IngestBox';
 import { ReviewList } from './views/ReviewList';
 import { StatsStrip } from './views/StatsStrip';
 
-const KEY_STORAGE = 'blanket_run_coordinator_key';
-
 export function App() {
-  const [coordinatorKey, setCoordinatorKey] = useState<string>(
-    () => sessionStorage.getItem(KEY_STORAGE) ?? ''
-  );
+  const [coordinatorKey, setCoordinatorKey] = useState('');
+  const session = useRef(0);
+  const request = useRef(0);
+  const writing = useRef(false);
   const [board, setBoard] = useState<Board | null>(null);
   const [stats, setStats] = useState<Stats | null>(null);
   const [volunteer, setVolunteer] = useState('Asha');
@@ -21,78 +20,127 @@ export function App() {
   const [busy, setBusy] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadData = useCallback(async (key: string) => {
-    if (!key.trim()) {
-      setBoard(null);
-      setStats(null);
-      setError(null);
-      return;
-    }
-    setLoading(true);
-    setError(null);
+  useEffect(() => {
+    // Remove keys saved by older versions, including on shared devices.
     try {
-      const [nextBoard, nextStats] = await Promise.all([
-        api.getBoard(key),
-        api.getStats(key),
-      ]);
-      setBoard(nextBoard);
-      setStats(nextStats);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load dashboard');
-    } finally {
-      setLoading(false);
+      sessionStorage.removeItem('blanket_run_coordinator_key');
+    } catch {
+      // Storage can be unavailable in private browsing.
     }
+    return () => { session.current++; };
   }, []);
 
-  useEffect(() => {
-    void loadData(coordinatorKey);
-  }, [coordinatorKey, loadData]);
+  const signOut = useCallback((expired = false) => {
+    session.current++;
+    request.current++;
+    writing.current = false;
+    setCoordinatorKey('');
+    setBoard(null);
+    setStats(null);
+    setLastParser(null);
+    setVolunteer('Asha');
+    setMatchNote('');
+    setLoading(false);
+    setBusy(false);
+    setError(expired ? 'Access denied. Enter a valid coordinator key.' : null);
+  }, []);
+
+  const denied = useCallback((err: unknown) => {
+    const status = (err as {status?: number} | null)?.status;
+    if (status !== 401 && status !== 403) return false;
+    signOut(true);
+    return true;
+  }, [signOut]);
+
+  const loadData = useCallback(async (key: string, background = false) => {
+    if (!key) return;
+    const current = session.current;
+    const id = ++request.current;
+    const active = () => session.current === current && request.current === id;
+    if (!background) {
+      setLoading(true);
+      setError(null);
+    }
+    // Inspect both failures even if Promise.all has already rejected the first one.
+    const checkAccess = (err: unknown): never => {
+      if (current === session.current) denied(err);
+      throw err;
+    };
+    try {
+      const [nextBoard, nextStats] = await Promise.all([
+        api.getBoard(key).catch(checkAccess),
+        api.getStats(key).catch(checkAccess),
+      ]);
+      if (!active()) return;
+      setBoard(nextBoard);
+      setStats(nextStats);
+      if (background) setMatchNote('');
+    } catch {
+      if (!active()) return;
+      if (background) setMatchNote('Waiting for the server...');
+      else setError('Failed to load the dashboard. Please retry.');
+    } finally {
+      if (active() && !background) setLoading(false);
+    }
+  }, [denied]);
 
   const timed = !!board && !!(board.tasks.offered.length || board.tasks.claimed.length || board.tasks.picked_up.length);
   useEffect(() => {
     if (!timed || !coordinatorKey || busy || loading) return;
+    const current = session.current;
     let stopped = false;
     let timer: number;
     const refresh = async () => {
-      try {
-        const [next, totals] = await Promise.all([api.getBoard(coordinatorKey), api.getStats(coordinatorKey)]);
-        if (!stopped) {
-          setBoard(next);
-          setStats(totals);
-          setMatchNote('');
-        }
-      } catch {
-        if (!stopped) setMatchNote('Waiting for the local server...');
-      } finally {
-        if (!stopped) timer = window.setTimeout(refresh, 1000);
-      }
+      if (stopped || current !== session.current || writing.current) return;
+      await loadData(coordinatorKey, true);
+      if (!stopped && current === session.current) timer = window.setTimeout(refresh, 1000);
     };
     timer = window.setTimeout(refresh, 1000);
     return () => { stopped = true; window.clearTimeout(timer); };
-  }, [timed, coordinatorKey, busy, loading]);
+  }, [timed, coordinatorKey, busy, loading, loadData]);
 
-  const handleProposal = async (id: string, patch: ProposalEdit) => {
+  async function mutate<T>(
+    action: () => Promise<T>,
+    failure: string,
+    success?: (result: T) => void,
+    mode?: 'proposal' | 'task',
+  ) {
+    if (!coordinatorKey || writing.current || loading) {
+      if (mode === 'proposal') throw new Error('conflict');
+      return;
+    }
+    const current = session.current;
+    request.current++;
+    writing.current = true;
     setBusy(true);
+    setError(null);
+    setMatchNote('');
     try {
-      await api.editProposal(coordinatorKey, id, patch);
+      const result = await action();
+      if (session.current !== current) return;
+      success?.(result);
       await loadData(coordinatorKey);
-      setMatchNote('Proposal updated.');
+    } catch (err) {
+      if (session.current !== current || denied(err)) return;
+      if (mode === 'proposal') throw err;
+      if (mode === 'task') {
+        setMatchNote(err instanceof Error && err.message === 'already_taken'
+          ? 'Already taken. The original volunteer keeps this task.' : failure);
+        await loadData(coordinatorKey);
+      } else setError(failure);
     } finally {
-      setBusy(false);
+      if (session.current === current) {
+        writing.current = false;
+        setBusy(false);
+      }
     }
-  };
+  }
 
-  const handleKeyChange = (value: string) => {
-    setCoordinatorKey(value);
-    if (value) {
-      sessionStorage.setItem(KEY_STORAGE, value);
-    } else {
-      sessionStorage.removeItem(KEY_STORAGE);
-    }
-  };
+  const handleProposal = (id: string, patch: ProposalEdit) =>
+    mutate(() => api.editProposal(coordinatorKey, id, patch), 'Proposal update failed.',
+      () => setMatchNote('Proposal updated.'), 'proposal');
 
-  const handleTask = async (task: TaskBoardEntry, action: TaskAction) => {
-    setBusy(true);
+  const handleTask = (task: TaskBoardEntry, action: TaskAction) => {
     const notes = {
       dispatch: 'Dispatched. A volunteer can now claim this pickup.',
       cancel: task.status === 'proposed' ? 'Proposal cancelled.' : 'Cancelled. Reserved items are available again.',
@@ -100,89 +148,26 @@ export function App() {
       pickup: `${volunteer} confirmed pickup.`,
       delivery: `Delivery confirmed. ${task.qty} items delivered.`,
     };
-    try {
-      await api.task(coordinatorKey, task.taskId, action, volunteer);
-      setMatchNote(notes[action]);
-    } catch (err) {
-      const message = err instanceof Error ? err.message : '';
-      setMatchNote(message === 'already_taken' ? 'Already taken. The original volunteer keeps this task.'
-        : 'Task update failed. Check the latest status and try again.');
-    } finally {
-      await loadData(coordinatorKey);
-      setBusy(false);
-    }
+    return mutate(() => api.task(coordinatorKey, task.taskId, action, volunteer),
+      'Task update failed. Check the latest status and try again.',
+      () => setMatchNote(notes[action]), 'task');
   };
 
-  const handleMatch = async () => {
-    setBusy(true);
-    setMatchNote('');
-    try {
-      const result = await api.match(coordinatorKey);
-      await loadData(coordinatorKey);
-      setMatchNote(result.proposals.length ? `New proposals: ${result.proposals.length}` : 'No new matches available.');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Matching failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleMatch = () => mutate(() => api.match(coordinatorKey), 'Matching failed.',
+    result => setMatchNote(result.proposals.length
+      ? `New proposals: ${result.proposals.length}` : 'No new matches available.'));
 
-  const handleIngest = async (text: string) => {
-    if (!coordinatorKey.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const res = await api.ingest(coordinatorKey, text);
-      setLastParser(res.parser);
-      await loadData(coordinatorKey);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Ingest failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleIngest = (text: string) =>
+    mutate(() => api.ingest(coordinatorKey, text), 'Ingest failed.', res => setLastParser(res.parser));
 
-  const handleEdit = async (itemId: string, patch: ItemEdit) => {
-    if (!coordinatorKey.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.editItem(coordinatorKey, itemId, patch);
-      await loadData(coordinatorKey);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Edit failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleEdit = (itemId: string, patch: ItemEdit) =>
+    mutate(() => api.editItem(coordinatorKey, itemId, patch), 'Edit failed.');
 
-  const handleApprove = async (itemId: string) => {
-    if (!coordinatorKey.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.approveItem(coordinatorKey, itemId);
-      await loadData(coordinatorKey);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Approve failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleApprove = (itemId: string) =>
+    mutate(() => api.approveItem(coordinatorKey, itemId), 'Approval failed.');
 
-  const handleReject = async (itemId: string) => {
-    if (!coordinatorKey.trim()) return;
-    setBusy(true);
-    setError(null);
-    try {
-      await api.rejectItem(coordinatorKey, itemId);
-      await loadData(coordinatorKey);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Reject failed');
-    } finally {
-      setBusy(false);
-    }
-  };
+  const handleReject = (itemId: string) =>
+    mutate(() => api.rejectItem(coordinatorKey, itemId), 'Rejection failed.');
 
   return (
     <div className="app-shell">
@@ -194,29 +179,33 @@ export function App() {
           </p>
         </div>
 
-        <div className="topbar-controls">
-          <input
-            type="password"
-            className="key-input"
-            placeholder="Enter X-Coordinator-Key"
-            value={coordinatorKey}
-            onChange={(e) => handleKeyChange(e.target.value)}
-            aria-label="Coordinator Key"
-          />
-          <button
-            type="button"
-            className="btn btn-ghost"
-            onClick={() => void loadData(coordinatorKey)}
-            disabled={!coordinatorKey.trim() || loading}
-          >
-            Refresh
-          </button>
-        </div>
+        {coordinatorKey ? (
+          <div className="topbar-controls">
+            <button className="btn btn-ghost" onClick={() => void loadData(coordinatorKey)}
+              disabled={busy || loading}>Refresh</button>
+            <button className="btn btn-ghost" onClick={() => signOut()}>Log out</button>
+          </div>
+        ) : (
+          <form className="topbar-controls" autoComplete="off" onSubmit={event => {
+            event.preventDefault();
+            const input = event.currentTarget.querySelector('input')!;
+            const key = input.value.trim();
+            input.value = '';
+            if (!key) return;
+            session.current++;
+            setCoordinatorKey(key);
+            void loadData(key);
+          }}>
+            <input type="password" className="key-input" placeholder="Enter X-Coordinator-Key"
+              autoComplete="off" required aria-label="Coordinator Key" />
+            <button className="btn btn-primary" type="submit">Sign in</button>
+          </form>
+        )}
       </header>
 
-      {!coordinatorKey.trim() && (
+      {!coordinatorKey && !error && (
         <div className="empty-inline">
-          Enter your <code>X-Coordinator-Key</code> above to load the live board.
+          Sign in with your coordinator key to load the live board.
         </div>
       )}
 
@@ -231,18 +220,17 @@ export function App() {
           <div>
             <strong>API Error:</strong> {error}
           </div>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => void loadData(coordinatorKey)}
-          >
-            Retry
-          </button>
+          {coordinatorKey && (
+            <button type="button" className="btn btn-primary"
+              onClick={() => void loadData(coordinatorKey)} disabled={busy || loading}>
+              Refresh board
+            </button>
+          )}
         </div>
       )}
 
       {coordinatorKey.trim() && !loading && board && stats && (
-        <main className="main-content">
+        <main className="main-content" inert={busy}>
           <StatsStrip stats={stats} />
           <div className="top-grid">
             <IngestBox onIngest={handleIngest} lastParser={lastParser} disabled={busy} />

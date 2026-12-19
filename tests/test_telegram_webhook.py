@@ -34,6 +34,13 @@ def ddb_env() -> Any:
             AttributeDefinitions=[{"AttributeName": "dedupeKey", "AttributeType": "S"}],
             BillingMode="PAY_PER_REQUEST",
         )
+        client.create_table(
+            TableName="blanket-run-tg-Volunteers",
+            KeySchema=[{"AttributeName": "volunteerId", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "volunteerId", "AttributeType": "S"}],
+            BillingMode="PAY_PER_REQUEST",
+        )
+        put_item(client, "blanket-run-tg-Volunteers", {"volunteerId": "555", "active": True})
         yield client
 
 
@@ -76,6 +83,7 @@ def test_webhook_dedupes_and_drives_claim_pickup_delivery(ddb_env: Any) -> None:
                     "callback_query": {
                         "id": "cb_1",
                         "from": {"id": 555},
+                        "message": {"chat": {"id": 555, "type": "private"}},
                         "data": "v1|claim|tk_tg1|n1",
                     },
                 }
@@ -114,6 +122,7 @@ def test_webhook_dedupes_and_drives_claim_pickup_delivery(ddb_env: Any) -> None:
                     "callback_query": {
                         "id": "cb_2",
                         "from": {"id": 555},
+                        "message": {"chat": {"id": 555, "type": "private"}},
                         "data": "v1|pickup|tk_tg1|n2",
                     },
                 }
@@ -126,3 +135,23 @@ def test_webhook_dedupes_and_drives_claim_pickup_delivery(ddb_env: Any) -> None:
     task = get_item(ddb_env, "blanket-run-tg-Tasks", {"taskId": "tk_tg1"})
     assert task is not None
     assert task["status"] == "picked_up"
+
+
+@pytest.mark.parametrize(
+    "chat", [{"id": 555, "type": "group"}, {"id": 222, "type": "private"}, None]
+)
+def test_callback_requires_own_private_chat(ddb_env, chat):
+    cb = {
+        "id": "check",
+        "from": {"id": 555},
+        "message": {"chat": chat},
+        "data": "v1|claim|tk_test|nonce",
+    }
+    status, result = handle_telegram_webhook(
+        {
+            "headers": {"X-Telegram-Bot-Api-Secret-Token": "tg-secret-123"},
+            "body": json.dumps({"update_id": 10, "callback_query": cb}),
+        },
+        client=ddb_env,
+    )
+    assert status == 200 and result["action"] == "invalid"

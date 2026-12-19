@@ -31,6 +31,15 @@ def recipients(db, task, origin):
             for raw in page["Items"]:
                 row = deserialize_item(raw)
                 if row.get("active") and row["volunteerId"] not in prior:
+                    current = get_item(
+                        db, get_table_name("Volunteers"), {"volunteerId": row["volunteerId"]}
+                    )
+                    if (
+                        not current
+                        or not current.get("active")
+                        or current.get("areaId") != area.locationId
+                    ):
+                        continue
                     selected.append(row["volunteerId"])
                     if len(selected) == 3:
                         return selected
@@ -94,13 +103,19 @@ def notify(db, task, phase, token):
     text = f"{task['qty']} {task['itemKind']}(s) from {origin.name} to {destination.name}."
     actions = {
         "claim": [("Claim", "claim")],
-        "pickup": [("Picked up", "pickup"), ("Cannot pick up", "cant")],
+        "pickup": [("Confirm pickup", "pickup")],
         "delivery": [("Delivered", "delivery")],
     }
     buttons = [(label, f"v1|{action}|{task['taskId']}|{nonce}") for label, action in actions[phase]]
     sent = 0
     for user in users:
         try:
+            if phase == "pickup":
+                send(
+                    user,
+                    "If you need to give up this task, request a release below.",
+                    [("Request release", f"v1|cant|{task['taskId']}|{nonce}")],
+                )
             send(user, text, buttons)
             sent += 1
         except RuntimeError:
@@ -122,6 +137,9 @@ def advance(db, task, phase):
             "timeoutReason": phase,
             "attempt": task["attempt"] + int(retry),
             "tokens": {},
+            "releaseCode": None,
+            "releaseFor": None,
+            "lastCallback": None,
             "nonce": None,
             "declined": None,
             "claimNonce": None,

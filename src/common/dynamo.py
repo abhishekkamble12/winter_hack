@@ -6,6 +6,9 @@ from decimal import Decimal
 import boto3
 from boto3.dynamodb.types import TypeDeserializer, TypeSerializer
 
+# Remove transient callback material in the same transaction as the terminal status.
+CLEAR_CALLBACKS = " REMOVE tokens, nonce, claimNonce, releaseCode, releaseFor, lastCallback"
+
 _writer = TypeSerializer()
 _reader = TypeDeserializer()
 

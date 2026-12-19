@@ -154,6 +154,9 @@ Resources:
     Type: AWS::DynamoDB::Table
     DependsOn: StatsTable
     Properties:
+      TimeToLiveSpecification:
+        AttributeName: expiresAt
+        Enabled: true
       TableName: !Sub '${TablePrefix}-ProcessedUpdates'
       BillingMode: PAY_PER_REQUEST
       AttributeDefinitions:
@@ -213,8 +216,6 @@ Resources:
                 Resource:
                   - !GetAtt ItemsTable.Arn
                   - !GetAtt TasksTable.Arn
-                  - !GetAtt VolunteersTable.Arn
-                  - !GetAtt LocationsTable.Arn
                   - !GetAtt StatsTable.Arn
               - Sid: ReadCoordinatorKey
                 Effect: Allow
@@ -359,6 +360,9 @@ Resources:
       Policies:
         - Statement:
             - Effect: Allow
+              Action: dynamodb:ConditionCheckItem
+              Resource: !GetAtt VolunteersTable.Arn
+            - Effect: Allow
               Action: [dynamodb:GetItem, dynamodb:PutItem]
               Resource:
                 - !GetAtt TasksTable.Arn
@@ -415,6 +419,9 @@ Resources:
             - Effect: Allow
               Action: dynamodb:UpdateItem
               Resource: !GetAtt StatsTable.Arn
+            - Effect: Allow
+              Action: dynamodb:GetItem
+              Resource: !GetAtt VolunteersTable.Arn
             - Effect: Allow
               Action: dynamodb:Query
               Resource: !Sub '${VolunteersTable.Arn}/index/area-index'

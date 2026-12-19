@@ -35,20 +35,11 @@ DASHBOARD_ROUTES: frozenset[str] = frozenset(
     }
 )
 
-_CONCRETE_ROUTE_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"^/items/[^/]+$"), "PATCH /items/{itemId}"),
-    (re.compile(r"^/items/[^/]+/approve$"), "POST /items/{itemId}/approve"),
-    (re.compile(r"^/items/[^/]+/reject$"), "POST /items/{itemId}/reject"),
-    (re.compile(r"^/tasks/[^/]+/dispatch$"), "POST /tasks/{taskId}/dispatch"),
-    (re.compile(r"^/tasks/[^/]+$"), "PATCH /tasks/{taskId}"),
-    (re.compile(r"^/tasks/[^/]+/cancel$"), "POST /tasks/{taskId}/cancel"),
-)
-
-_STATIC_ROUTES: dict[tuple[str, str], str] = {
-    ("POST", "/ingest"): "POST /ingest",
-    ("POST", "/match/run"): "POST /match/run",
-    ("GET", "/board"): "GET /board",
-    ("GET", "/stats"): "GET /stats",
+# API Gateway supplies routeKey. Local HTTP requests use the same route list.
+_ROUTE_PATTERNS = {
+    route: re.compile(re.sub(r"\{(?:taskId|itemId)\}", r"[^/]+", route))
+    for route in DASHBOARD_ROUTES
+    if "{" in route
 }
 
 
@@ -71,13 +62,11 @@ def _canonical_route(event: dict[str, Any]) -> str:
     method = method.upper()
     normalized_path = "/" + path.strip("/") if path.strip("/") else "/"
 
-    static_route = _STATIC_ROUTES.get((method, normalized_path))
-    if static_route is not None:
-        return static_route
-    for pattern, route in _CONCRETE_ROUTE_PATTERNS:
-        if pattern.match(normalized_path) and route.startswith(f"{method} "):
+    concrete = f"{method} {normalized_path}"
+    for route, pattern in _ROUTE_PATTERNS.items():
+        if pattern.fullmatch(concrete):
             return route
-    return f"{method} {normalized_path}"
+    return concrete
 
 
 def _execute(route, event, body):
@@ -129,7 +118,7 @@ def _execute(route, event, body):
 def _response(code, payload):
     return {
         "statusCode": code,
-        "headers": {"Content-Type": "application/json"},
+        "headers": {"Content-Type": "application/json", "Cache-Control": "no-store"},
         "body": json.dumps(payload),
     }
 
@@ -146,7 +135,11 @@ def lambda_handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
     headers = {k.lower(): v for k, v in (event.get("headers") or {}).items()}
     key = secret("COORDINATOR_KEY")
     supplied = headers.get("x-coordinator-key", "")
-    if not key or not hmac.compare_digest(key.encode(), supplied.encode()):
+    if (
+        not key
+        or not isinstance(supplied, str)
+        or not hmac.compare_digest(key.encode(), supplied.encode())
+    ):
         return _response(401, {"error": "unauthorized"})
     try:
         body = json.loads(event.get("body") or "{}")

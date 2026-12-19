@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="680" viewBox="0 0 1200 680" role="img" aria-labelledby="title desc">
+  <title id="title">Blanket Run | Dispatch and delivery</title>
+  <desc id="desc">The coordinator and Telegram use separate API Gateway routes. The coordinator Lambda reserves stock and starts Step Functions. Its worker offers the task on Telegram. The webhook Lambda checks each action in DynamoDB and resumes the workflow. A missed pickup triggers a new offer.</desc>
+  <defs>
+    <marker id="arrow" orient="auto" markerWidth="8" markerHeight="8" refX="7" refY="4"><path d="M0 0L8 4L0 8Z" fill="#296d72"/></marker>
+    <style>
+      text{font-family:Arial,sans-serif;fill:#18304a;font-size:18px}
+      .head{font-weight:bold;font-size:22px}
+      .tag{font-size:15px;font-weight:bold;letter-spacing:2px;fill:#21666b}
+      .node{fill:white;stroke:#c5d5dc;stroke-width:2}
+      .edge{fill:none;stroke:#296d72;stroke-width:2.5;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1200" height="680" fill="#f3f7fa"/>
+  <text x="36" y="43" style="font-size:30px;font-weight:bold">Blanket Run</text>
+  <text x="36" y="75">One pickup, one volunteer, one confirmed delivery</text>
+  <text class="tag" x="36" y="120">CHANNELS</text>
+  <text class="tag" x="320" y="120">API GATEWAY</text>
+  <text class="tag" x="574" y="120">LAMBDA</text>
+  <text class="tag" x="934" y="120">DYNAMODB</text>
+  <g class="node">
+    <rect x="36" y="140" width="228" height="110" rx="12"/>
+    <rect x="36" y="308" width="228" height="110" rx="12"/>
+    <rect x="320" y="140" width="198" height="110" rx="12"/>
+    <rect x="320" y="308" width="198" height="110" rx="12"/>
+    <rect x="574" y="140" width="290" height="110" rx="12"/>
+    <rect x="574" y="308" width="290" height="110" rx="12"/>
+    <rect x="934" y="140" width="230" height="278" rx="12" style="fill:#dff3ed"/>
+    <rect x="320" y="490" width="198" height="111" rx="12"/>
+    <rect x="574" y="490" width="590" height="111" rx="12" style="fill:#dff3ed"/>
+  </g>
+  <g text-anchor="middle">
+    <text x="150" y="183" class="head">Coordinator</text><text x="150" y="213">React dashboard</text>
+    <text x="150" y="351" class="head">Telegram</text><text x="150" y="381">Volunteer buttons</text>
+    <text x="419" y="183" class="head">Board routes</text><text x="419" y="213">HTTP API</text>
+    <text x="419" y="351" class="head">Webhook</text><text x="419" y="381">POST update</text>
+    <text x="719" y="174" class="head">Coordinator API</text><text x="719" y="203">Parse, review and match</text><text x="719" y="228">Reserve on dispatch</text>
+    <text x="719" y="342" class="head">Telegram handler</text><text x="719" y="371">Validate each action</text><text x="719" y="396">Allow one claim</text>
+    <text x="1049" y="182" class="head">Shared state</text>
+    <text x="1049" y="218">Items and stock</text>
+    <text x="1049" y="249">Tasks and leases</text>
+    <text x="1049" y="280">Volunteers</text>
+    <text x="1049" y="311">Locations</text>
+    <text x="1049" y="342">Processed updates</text>
+    <text x="1049" y="373">Delivery counters</text>
+    <text x="419" y="532" class="head">Worker Lambda</text><text x="419" y="563">Send prompts</text>
+    <text x="869" y="525" class="head">Step Functions Standard</text>
+    <text x="869" y="554">Wait for claim, pickup and delivery</text>
+    <text x="869" y="580">Retry missed pickups and flag overdue deliveries</text>
+  </g>
+  <path class="edge" d="M264 195H317"/><path class="edge" d="M518 195H571"/><path class="edge" d="M864 195H931"/>
+  <path class="edge" d="M264 363H317"/><path class="edge" d="M518 363H571"/><path class="edge" d="M864 363H931"/>
+  <path class="edge" d="M864 231H898V353Q880 363 898 373V487"/><text x="913" y="464">Start on dispatch</text>
+  <path class="edge" d="M670 418V487"/><text x="683" y="462">Resume on callback</text>
+  <path class="edge" d="M574 545H521"/><path class="edge" d="M320 545H150V421"/>
+  <text x="36" y="648">The worker stores callback tokens in DynamoDB. Telegram buttons carry short action identifiers.</text>
+</svg>
+

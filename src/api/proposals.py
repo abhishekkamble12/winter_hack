@@ -36,13 +36,14 @@ def edit_proposal(client, task_id, body):
     if offer["itemKind"] != request["itemKind"] or not _overlap(offer, request):
         return 422, {"error": "incompatible_items"}
     supply, demand = offer["qtyRemaining"], request["qtyRemaining"]
+    demand -= request.get("qtyReserved", 0)
     for state in ("proposed", "offered", "claimed", "picked_up", "reassigning", "escalated"):
         for other in rows_by_status(client, tasks, "status-lease-index", state):
             if other["taskId"] == task_id:
                 continue
             if state == "proposed" and other["offerId"] == task["offerId"]:
                 supply -= other["qty"]
-            if other["requestId"] == task["requestId"]:
+            if other["requestId"] == task["requestId"] and not other.get("demandReserved"):
                 demand -= other["qty"]
     if qty > min(supply, demand):
         return 422, {"error": "insufficient_quantity"}

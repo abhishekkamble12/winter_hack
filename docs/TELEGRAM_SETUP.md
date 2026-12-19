@@ -1,6 +1,6 @@
 # Telegram and Step Functions setup
 
-The integration has passed offline checks. No live stack or bot registration was verified. Use a dedicated test bot and consenting testers. Registration is open to anyone who can start that bot. Use only the synthetic areas and messages during testing.
+The stack is deployed in Mumbai. The dedicated Telegram webhook is connected. Registration, approval, claiming, pickup and delivery have been tested on AWS. Confirm completion from the board and Step Functions execution status. The live test required a fresh delivery button for the same task. Use a dedicated test bot and consenting testers. Anyone can request registration. Only approved volunteers can receive and claim offers. Use only the synthetic areas and messages during testing.
 
 ## Prepare the environment
 
@@ -14,7 +14,7 @@ $env:AWS_DEFAULT_REGION = 'ap-south-1'
 $env:PATH = "$PWD\.venv\local\Scripts;$PWD\.venv\sam\Scripts;$env:PATH"
 sam validate --lint --region ap-south-1
 if ($LASTEXITCODE -ne 0) { throw 'SAM validation failed.' }
-if (!$env:AWS_PROFILE) { $env:AWS_PROFILE = 'default' }
+if (!$env:AWS_PROFILE) { throw 'Set AWS_PROFILE to your signed-in project profile first.' }
 aws sts get-caller-identity
 if ($LASTEXITCODE -ne 0) { throw 'Sign in to AWS before continuing.' }
 sam build
@@ -24,7 +24,25 @@ Stop if the identity check fails or shows the wrong account. Do not paste creden
 
 If the default profile gives `InvalidClientTokenId`, you can use [AWS browser sign-in](https://docs.aws.amazon.com/cli/latest/userguide/cli-configure-sign-in.html) with a separate profile if your account allows it. Run `aws login --profile blanket-run`, then set `$env:AWS_PROFILE = 'blanket-run'` in the same PowerShell window and repeat the identity check.
 
-## Configure a dedicated bot
+## Connect a bot to the existing stack
+
+The Mumbai deployment already has all three encrypted parameters and a connected bot. Skip bot provisioning for this deployment. For another deployment with only coordinator and webhook secrets, use the steps below. Run the following in the repository root with the signed-in AWS profile. Create a new bot with /newbot in [BotFather](https://t.me/BotFather). Wait until setup completes before sending it messages. The first script prompts privately for the token and checks the bot identity, existing webhook and pending updates. Check the displayed username against BotFather before typing yes. Skip it if the token is already stored. Avoid screenshots, command arguments and chat for secret values.
+
+```powershell
+$env:AWS_PROFILE = 'satyam'
+$env:AWS_DEFAULT_REGION = 'ap-south-1'
+.\.venv\sam\Scripts\python.exe scripts/telegram_setup.py add-bot
+.\.venv\sam\Scripts\python.exe scripts/telegram_setup.py connect
+```
+
+Each tester sends /start in private, picks an area and enters a display name. Verify their volunteer ID directly with them. Approve each consenting tester separately using the command below. A volunteer who uses /stop needs to register and receive approval again.
+
+```powershell
+$volunteer = Read-Host 'Verified volunteer ID'
+.\.venv\sam\Scripts\python.exe scripts/telegram_setup.py approve --volunteer-id $volunteer
+```
+
+## Configure a dedicated bot for a new stack
 
 Create a bot using BotFather. The following command prompts privately for the bot token and a coordinator key of at least 20 ASCII characters. It generates a random webhook secret and creates three SSM SecureString parameters. It will not overwrite existing parameters. Skip provisioning if all three already exist.
 
@@ -56,10 +74,10 @@ npm --prefix web run dev -- --host 127.0.0.1 --port 5175 --strictPort --bypass-l
 ```
 
 1. Visit the dashboard and enter the provisioned coordinator key. The local placeholder will not authenticate against the deployed API.
-2. Have testers privately send `/start`, select an area, then enter a synthetic display name. Use `/stop` to opt out of new tasks.
-3. Approve the sample offer and request, match, then dispatch. Confirm a Standard execution starts. Each round offers the task to up to three active volunteers, ordered by distance to the offer. Use at least four testers to exercise a fresh second round.
-4. Claim once and try a competing claim. Try **Cannot pick up** or allow the pickup timer to expire. Check that another group receives the offer and old buttons no longer work.
-5. Confirm pickup and delivery. Verify one delivery and the correct quantity on the dashboard. A delivery timeout flags the task for review instead of restoring inventory.
+2. Use a separate Telegram account for each tester. A new area selection on the same account replaces its existing registration and clears approval. Each tester privately sends `/start`, selects an area and enters a synthetic display name. Verify each tester before approval. Use `/stop` to opt out of new tasks.
+3. Approve the sample offer and request, match, then dispatch. Confirm a Standard execution starts. Each round offers the task to up to three active volunteers, ordered by distance to the offer. With four approved testers, one stays available for round two. With three testers, approve two initially and approve the third after verifying that the first offer reached both initial testers.
+4. Have both first-round testers tap **Claim** on the same task. Verify one winner and one blocked claim. Leave the pickup untouched for 45 minutes with normal deadlines. Check for a timeout in the Step Functions pickup state, a new recipient in round two and an unchanged reservation. A manual release also reassigns a task, so the reassignment counter alone cannot prove a timeout.
+5. For a successful delivery, tap **Claim**, then **Confirm pickup** in its separate message, then **Delivered**. Verify one delivery and the correct quantity on the dashboard. A delivery timeout flags the task for review instead of restoring inventory.
 
 The [state machine](../workflow.asl.json) uses [Lambda callback tasks](https://docs.aws.amazon.com/step-functions/latest/dg/connect-lambda.html). Task tokens stay in DynamoDB and the workflow. Volunteers receive only a task ID, action and short random button identifier. The webhook function alone receives region-limited [SendTaskSuccess](https://docs.aws.amazon.com/service-authorization/latest/reference/list_stepfunctions.html) permission. Callback payloads and execution details can contain sensitive identifiers. Keep them out of screenshots.
 

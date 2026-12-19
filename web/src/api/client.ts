@@ -13,6 +13,8 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    redirect: 'error',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       'X-Coordinator-Key': coordinatorKey,
@@ -28,7 +30,7 @@ export async function apiFetch<T>(
     } catch {
       // ignore non-JSON error body
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
 
   return (await res.json()) as T;

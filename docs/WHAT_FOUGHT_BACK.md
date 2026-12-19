@@ -1,6 +1,6 @@
 # WHAT_FOUGHT_BACK
 
-Empty template. Append one entry per real failure during the build; this file is a submission artifact (writeup section 6). Never delete entries; never fabricate them.
+Append one entry per real failure during the build; this file is a submission artifact (writeup section 6). Never delete entries; never fabricate them.
 
 ## Entry format
 
@@ -33,3 +33,11 @@ Still open? (yes/no + where tracked):
 - A test restored the simulator flag after its environment had closed. That suppressed two mocked workflow starts in subsequent tests. Local patches now close inside the database fixture. All 90 tests passed together.
 - A failed workflow start could strand a reservation. Dispatch now attempts a conditional cancellation and restores the offer if it is still unclaimed.
 - AWS rejected the default profile with InvalidClientTokenId. Packaging and offline checks passed. Live verification needs a valid AWS session and a dedicated bot.
+
+## WF-1. Deployment failed before SAM could run
+
+On December 19, 2026, the default AWS profile returned InvalidClientTokenId. PowerShell also failed to find SAM because the relative virtual environment paths were resolved from the home directory. We selected a signed-in project profile, switched to the repository root and ran validation and packaging there. CloudFormation created the stack in Mumbai. The [setup guide](TELEGRAM_SETUP.md) includes path and identity checks.
+
+## WF-2. A pickup was released unexpectedly
+
+During two live tests the workflow received a decline after the volunteer claimed a task. The tester reported tapping the pickup button. The original callback history could not establish why the selection differed. We separated pickup and release into different messages, checked returned Telegram button labels and data, and added a second confirmation tied to the current volunteer and round. The [cloud tests](../tests/test_cloud.py) cover confirmed release, stale confirmation, an unauthorized volunteer and mismatched button data.

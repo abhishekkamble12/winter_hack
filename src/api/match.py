@@ -64,10 +64,13 @@ def run_matching(
             if task[field] in by_id:
                 by_id[task[field]]["qtyRemaining"] -= task["qty"]
 
-    # Dispatch reserves the offer immediately. Demand stays outstanding until delivery.
+    # Requests count undelivered units. Exclude reservations only once, including
+    # in-flight deliveries created before the request counter was introduced.
+    for request in requests:
+        request["qtyRemaining"] -= request.get("qtyReserved", 0)
     for state in ("offered", "claimed", "picked_up", "reassigning", "escalated"):
         for task in rows_by_status(ddb, tasks_table, "status-lease-index", state):
-            if task["requestId"] in by_id:
+            if not task.get("demandReserved") and task["requestId"] in by_id:
                 by_id[task["requestId"]]["qtyRemaining"] -= task["qty"]
 
     # Earliest deadline first, then largest outstanding request.
