@@ -10,6 +10,7 @@ Synthetic task rows only; never run against production data.
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 import threading
@@ -68,6 +69,7 @@ def _read_counter(client: Any, stats_table: str) -> int:
     response = client.get_item(
         TableName=stats_table,
         Key={"counterName": {"S": COUNTER_NAME}},
+        ConsistentRead=True,
     )
     return int(response.get("Item", {}).get("value", {}).get("N", "0"))
 
@@ -137,23 +139,12 @@ def run_race(
     task = task_response.get("Item", {})
 
     summary = {
-        "taskId": task_id,
-        "tasksTable": tasks_table,
-        "statsTable": stats_table,
         "workers": workers,
-        "winners": len(winners),
-        "alreadyTaken": len(already_taken),
-        "counterBefore": counter_before,
-        "counterAfter": counter_after,
+        "winnerCount": len(winners),
+        "loserCount": len(already_taken),
         "counterDelta": counter_delta,
-        "taskStatus": task.get("status", {}).get("S"),
-        "claimedBy": task.get("claimedBy", {}).get("S"),
-        "taskVersion": task.get("version", {}).get("N"),
-        "winner": winners[0].volunteer_id if len(winners) == 1 else None,
     }
-
-    for key, value in summary.items():
-        print(f"{key}: {value}")
+    print(json.dumps(summary, sort_keys=True))
 
     failures: list[str] = []
     if len(winners) != 1:
@@ -164,13 +155,13 @@ def run_race(
         failures.append(
             f"expected {COUNTER_NAME} delta {workers - 1}, got {counter_delta}"
         )
-    if summary["taskStatus"] != "claimed":
-        failures.append(f"expected task status claimed, got {summary['taskStatus']}")
-    if len(winners) == 1 and summary["claimedBy"] != winners[0].volunteer_id:
+    if task.get("status", {}).get("S") != "claimed":
+        failures.append(f"expected task status claimed, got {task.get('status', {}).get('S')}")
+    if len(winners) == 1 and task.get("claimedBy", {}).get("S") != winners[0].volunteer_id:
         failures.append("task claimedBy does not match the winner")
-    if summary["taskVersion"] != TASK_VERSION_AFTER:
+    if task.get("version", {}).get("N") != TASK_VERSION_AFTER:
         failures.append(
-            f"expected task version {TASK_VERSION_AFTER}, got {summary['taskVersion']}"
+            f"expected task version {TASK_VERSION_AFTER}, got {task.get('version', {}).get('N')}"
         )
     if failures:
         raise SystemExit("CLAIM RACE FAILED: " + "; ".join(failures))

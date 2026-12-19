@@ -157,6 +157,7 @@ No other transition is legal; any attempted write outside this table fails its c
 | picked_up | delivered | Volunteer taps Delivered (finalize transaction 7) |
 | picked_up | escalated | Delivery timeout / post-pickup abort |
 | reassigning | offered | Re-offer to next top-K volunteers |
+| reassigning | escalated | Workflow error while preparing a re-offer |
 | escalated | cancelled | Coordinator abandons the task (restores offer qty) |
 | escalated | offered | Coordinator manually re-dispatches |
 

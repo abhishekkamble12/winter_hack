@@ -14,6 +14,7 @@ from moto import mock_aws
 
 from common.claim import ClaimResult, claim_task
 from common.config import get_table_name
+from scripts.claim_race import run_race
 
 TASK_ID = "tk_synthetic_race"
 WORKERS = 20
@@ -100,3 +101,17 @@ def test_claim_concurrency_single_winner(ddb: Any) -> None:
         Key={"counterName": {"S": "doubleClaimsPrevented"}},
     )
     assert int(stats["Item"]["value"]["N"]) == WORKERS - 1
+
+
+def test_live_race_script_prints_only_sanitized_summary(ddb: Any, capsys) -> None:
+    result = run_race(
+        get_table_name("Tasks"),
+        get_table_name("Stats"),
+        region="ap-south-1",
+        workers=1,
+    )
+
+    assert result == {"workers": 1, "winnerCount": 1, "loserCount": 0, "counterDelta": 0}
+    assert capsys.readouterr().out == (
+        '{"counterDelta": 0, "loserCount": 0, "winnerCount": 1, "workers": 1}\n'
+    )

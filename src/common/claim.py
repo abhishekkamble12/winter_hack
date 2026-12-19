@@ -28,7 +28,7 @@ TASK_TRANSITIONS: dict[str, frozenset[str]] = {
     "offered": frozenset({"claimed", "escalated", "cancelled"}),
     "claimed": frozenset({"picked_up", "reassigning", "escalated"}),
     "picked_up": frozenset({"delivered", "escalated"}),
-    "reassigning": frozenset({"offered"}),
+    "reassigning": frozenset({"offered", "escalated"}),
     "escalated": frozenset({"cancelled", "offered"}),
     "delivered": frozenset(),
     "cancelled": frozenset(),
@@ -51,6 +51,7 @@ def assert_legal_transition(from_status: str, to_status: str) -> None:
 class ClaimOutcome(StrEnum):
     CLAIMED = "claimed"
     ALREADY_TAKEN = "already_taken"
+    STALE = "stale"
 
 
 class ReleaseOutcome(StrEnum):
@@ -132,52 +133,97 @@ def claim_task(
     volunteer_id: str,
     lease_expires_at: datetime | str,
     *,
+    expected_nonce: str | None = None,
+    callback_id: str | None = None,
+    claim_nonce: str | None = None,
+    updated_at: datetime | str | None = None,
     tasks_table: str | None = None,
     stats_table: str | None = None,
     client: Any | None = None,
 ) -> ClaimResult:
     """Atomically transition one Task offered -> claimed (DATA_MODEL expr. 4).
 
-    A ConditionalCheckFailedException means the task was not in `offered`; the
-    caller's loser branch applies (reply "already taken", increment
-    doubleClaimsPrevented, offer next task). The counter is incremented here
-    with an atomic ADD.
+    In webhook mode, `expected_nonce` and `offeredTo` are checked atomically
+    with the status. A failed condition for a stale round returns `STALE`;
+    failure because the same round is no longer offered returns
+    `ALREADY_TAKEN` and atomically increments doubleClaimsPrevented.
     """
     assert_legal_transition(CLAIM_FROM, CLAIM_TO)
     if not task_id or not volunteer_id:
         raise ValueError("task_id and volunteer_id must be non-empty")
+    if any(
+        value == ""
+        for value in (expected_nonce, callback_id, claim_nonce)
+        if value is not None
+    ):
+        raise ValueError("optional claim metadata must be non-empty when supplied")
 
     lease_value = _iso_utc(lease_expires_at, field_name="lease_expires_at")
     ddb = _dynamodb_client(client)
     resolved_tasks_table = tasks_table if tasks_table is not None else get_table_name("Tasks")
     resolved_stats_table = stats_table if stats_table is not None else get_table_name("Stats")
+    update_expression = (
+        "SET #status = :claimed, #claimedBy = :volunteer, "
+        "#leaseExpiresAt = :lease, #version = #version + :one"
+    )
+    condition_expression = "#status = :offered"
+    expression_names = {
+        "#status": "status",
+        "#claimedBy": "claimedBy",
+        "#leaseExpiresAt": "leaseExpiresAt",
+        "#version": "version",
+    }
+    expression_values = {
+        ":claimed": {"S": CLAIM_TO},
+        ":offered": {"S": CLAIM_FROM},
+        ":volunteer": {"S": volunteer_id},
+        ":lease": {"S": lease_value},
+        ":one": {"N": "1"},
+    }
+    if expected_nonce is not None:
+        condition_expression += (
+            " AND #nonce = :expected_nonce AND contains(#offeredTo, :volunteer)"
+        )
+        expression_names.update({"#nonce": "nonce", "#offeredTo": "offeredTo"})
+        expression_values[":expected_nonce"] = {"S": expected_nonce}
+    if callback_id is not None:
+        update_expression += ", #lastCallback = :callback_id"
+        expression_names["#lastCallback"] = "lastCallback"
+        expression_values[":callback_id"] = {"S": callback_id}
+    if claim_nonce is not None:
+        update_expression += ", #claimNonce = :claim_nonce"
+        expression_names["#claimNonce"] = "claimNonce"
+        expression_values[":claim_nonce"] = {"S": claim_nonce}
+    if updated_at is not None:
+        update_expression += ", #updatedAt = :updated_at"
+        expression_names["#updatedAt"] = "updatedAt"
+        expression_values[":updated_at"] = {
+            "S": _iso_utc(updated_at, field_name="updated_at")
+        }
 
     try:
         ddb.update_item(
             TableName=resolved_tasks_table,
             Key={"taskId": {"S": task_id}},
-            UpdateExpression=(
-                "SET #status = :claimed, #claimedBy = :volunteer, "
-                "#leaseExpiresAt = :lease, #version = #version + :one"
-            ),
-            ConditionExpression="#status = :offered",
-            ExpressionAttributeNames={
-                "#status": "status",
-                "#claimedBy": "claimedBy",
-                "#leaseExpiresAt": "leaseExpiresAt",
-                "#version": "version",
-            },
-            ExpressionAttributeValues={
-                ":claimed": {"S": CLAIM_TO},
-                ":offered": {"S": CLAIM_FROM},
-                ":volunteer": {"S": volunteer_id},
-                ":lease": {"S": lease_value},
-                ":one": {"N": "1"},
-            },
+            UpdateExpression=update_expression,
+            ConditionExpression=condition_expression,
+            ExpressionAttributeNames=expression_names,
+            ExpressionAttributeValues=expression_values,
         )
     except ClientError as exc:
         if _error_code(exc) != "ConditionalCheckFailedException":
             raise
+        if expected_nonce is not None:
+            response = ddb.get_item(
+                TableName=resolved_tasks_table,
+                Key={"taskId": {"S": task_id}},
+                ConsistentRead=True,
+            )
+            current = response.get("Item", {})
+            if current.get("nonce", {}).get("S") != expected_nonce:
+                return ClaimResult(ClaimOutcome.STALE, task_id, volunteer_id)
+            if current.get("status", {}).get("S") == CLAIM_FROM:
+                return ClaimResult(ClaimOutcome.STALE, task_id, volunteer_id)
         _increment_counter(ddb, resolved_stats_table, "doubleClaimsPrevented")
         return ClaimResult(ClaimOutcome.ALREADY_TAKEN, task_id, volunteer_id)
 

@@ -7,11 +7,23 @@
       "Retry": [
         {
           "ErrorEquals": [
-            "States.ALL"
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
           ],
           "IntervalSeconds": 1,
           "MaxAttempts": 2,
           "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "ResultPath": "$.failure",
+          "Next": "Escalate"
         }
       ],
       "Next": "Route"
@@ -53,6 +65,19 @@
       },
       "TimeoutSecondsPath": "$.timeouts.offered",
       "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
       "Catch": [
         {
           "ErrorEquals": [
@@ -66,7 +91,7 @@
             "States.ALL"
           ],
           "ResultPath": "$.failure",
-          "Next": "Advance"
+          "Next": "Escalate"
         }
       ],
       "Next": "Advance"
@@ -84,6 +109,19 @@
       },
       "TimeoutSecondsPath": "$.timeouts.claimed",
       "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
       "Catch": [
         {
           "ErrorEquals": [
@@ -97,7 +135,7 @@
             "States.ALL"
           ],
           "ResultPath": "$.failure",
-          "Next": "Advance"
+          "Next": "Escalate"
         }
       ],
       "Next": "Advance"
@@ -115,6 +153,19 @@
       },
       "TimeoutSecondsPath": "$.timeouts.picked_up",
       "ResultPath": null,
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
       "Catch": [
         {
           "ErrorEquals": [
@@ -128,10 +179,45 @@
             "States.ALL"
           ],
           "ResultPath": "$.failure",
-          "Next": "Advance"
+          "Next": "Escalate"
         }
       ],
       "Next": "Advance"
+    },
+    "Escalate": {
+      "Type": "Task",
+      "Resource": "${WorkerArn}",
+      "Parameters": {
+        "taskId.$": "$.taskId",
+        "phase": "escalate"
+      },
+      "Retry": [
+        {
+          "ErrorEquals": [
+            "Lambda.ServiceException",
+            "Lambda.AWSLambdaException",
+            "Lambda.SdkClientException",
+            "Lambda.TooManyRequestsException"
+          ],
+          "IntervalSeconds": 1,
+          "MaxAttempts": 2,
+          "BackoffRate": 2
+        }
+      ],
+      "Catch": [
+        {
+          "ErrorEquals": [
+            "States.ALL"
+          ],
+          "Next": "Failed"
+        }
+      ],
+      "End": true
+    },
+    "Failed": {
+      "Type": "Fail",
+      "Error": "EscalationFailed",
+      "Cause": "The workflow could not persist escalation; coordinator action is required."
     }
   }
 }

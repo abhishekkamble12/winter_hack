@@ -10,10 +10,17 @@ from datetime import UTC, datetime
 import boto3
 from botocore.exceptions import ClientError
 
+from common.claim import ClaimOutcome, claim_task
 from common.config import get_table_name
 from common.dynamo import get_dynamodb_client, get_item, put_item, serialize_item
 from common.parameters import secret
 from telegram.bot import register, send, telegram
+
+
+class WorkflowCallbackError(Exception):
+    def __init__(self, outcome: str):
+        self.outcome = outcome
+        super().__init__(outcome)
 
 
 def _complete(sfn, token, task_id, action):
@@ -22,12 +29,23 @@ def _complete(sfn, token, task_id, action):
             taskToken=token, output=json.dumps({"taskId": task_id, "action": action})
         )
     except ClientError as exc:
-        if exc.response["Error"]["Code"] not in {
-            "TaskTimedOut",
-            "InvalidToken",
-            "TaskDoesNotExist",
+        code = exc.response.get("Error", {}).get("Code", "")
+        outcomes = {
+            "TaskTimedOut": "workflow_timed_out",
+            "InvalidToken": "workflow_invalid_token",
+            "TaskDoesNotExist": "workflow_missing",
+        }
+        if code in outcomes:
+            raise WorkflowCallbackError(outcomes[code]) from exc
+        if code in {
+            "ThrottlingException",
+            "TooManyRequestsException",
+            "ServiceUnavailable",
+            "ServiceUnavailableException",
+            "InternalFailure",
         }:
-            raise
+            raise WorkflowCallbackError("workflow_retry") from exc
+        raise
 
 
 def _button(db, cb, sfn):
@@ -60,46 +78,6 @@ def _button(db, cb, sfn):
     task = get_item(db, table, {"taskId": task_id})
     if not task:
         return "expired"
-    if (
-        action == "claim"
-        and task.get("claimNonce") == nonce
-        and user in task.get("offeredTo", [])
-        and task.get("claimedBy") != user
-    ):
-        # Each competing volunteer contributes at most once per round.
-        try:
-            db.transact_write_items(
-                TransactItems=[
-                    {
-                        "Put": {
-                            "TableName": get_table_name("ProcessedUpdates"),
-                            "Item": serialize_item(
-                                {
-                                    "dedupeKey": f"loss:{task_id}:{nonce}:{user}",
-                                    "expiresAt": int(time.time()) + 604800,
-                                }
-                            ),
-                            "ConditionExpression": "attribute_not_exists(dedupeKey)",
-                        }
-                    },
-                    {
-                        "Update": {
-                            "TableName": get_table_name("Stats"),
-                            "Key": serialize_item({"counterName": "doubleClaimsPrevented"}),
-                            "UpdateExpression": "ADD #v :one",
-                            "ExpressionAttributeNames": {"#v": "value"},
-                            "ExpressionAttributeValues": serialize_item({":one": 1}),
-                        }
-                    },
-                ]
-            )
-        except ClientError as exc:
-            if not any(
-                r.get("Code") == "ConditionalCheckFailed"
-                for r in exc.response.get("CancellationReasons", [])
-            ):
-                raise
-        return "already_taken"
     token = task.get("tokens", {}).get(phase)
     if action == "release":
         if nonce != task.get("releaseCode") or task.get("releaseFor") != task.get("nonce"):
@@ -112,6 +90,24 @@ def _button(db, cb, sfn):
     ):
         return "not_assigned"
     if task.get("lastCallback") != cb["id"]:
+        if action == "claim":
+            volunteer = get_item(db, get_table_name("Volunteers"), {"volunteerId": user})
+            if not volunteer or not volunteer.get("active"):
+                return "not_assigned"
+            if task["status"] == "claimed" and task.get("claimedBy") != user:
+                lost = claim_task(
+                    task_id,
+                    user,
+                    task["leaseExpiresAt"],
+                    expected_nonce=nonce,
+                    tasks_table=table,
+                    client=db,
+                )
+                return (
+                    "already_taken"
+                    if lost.outcome is ClaimOutcome.ALREADY_TAKEN
+                    else "expired"
+                )
         if task["status"] != expected or task.get("deliveryConfirmed") or task.get("declined"):
             return "expired"
         if datetime.fromisoformat(task["leaseExpiresAt"]) <= datetime.now(UTC):
@@ -142,62 +138,64 @@ def _button(db, cb, sfn):
                 [("Confirm release", f"v1|release|{task_id}|{code}")],
             )
             return "confirm_release"
-        changes = {
-            "claim": {"status": "claimed", "claimedBy": user, "claimNonce": nonce},
-            "pickup": {"status": "picked_up"},
-            "delivery": {"deliveryConfirmed": True},
-            "release": {"declined": True},
-        }[action]
-        updated = {
-            **task,
-            **changes,
-            "version": task["version"] + 1,
-            "lastCallback": cb["id"],
-            "updatedAt": datetime.now(UTC).isoformat(),
-        }
-        try:
-            write = {
-                "TableName": table,
-                "Item": serialize_item(updated),
-                "ConditionExpression": "#v = :v AND #s = :s AND nonce = :n",
-                "ExpressionAttributeNames": {"#v": "version", "#s": "status"},
-                "ExpressionAttributeValues": serialize_item(
-                    {":v": task["version"], ":s": expected, ":n": nonce}
-                ),
+        if action == "claim":
+            result = claim_task(
+                task_id,
+                user,
+                task["leaseExpiresAt"],
+                expected_nonce=nonce,
+                callback_id=cb["id"],
+                claim_nonce=nonce,
+                updated_at=datetime.now(UTC),
+                tasks_table=table,
+                client=db,
+            )
+            if result.outcome is ClaimOutcome.ALREADY_TAKEN:
+                return "already_taken"
+            if result.outcome is ClaimOutcome.STALE:
+                return "expired"
+        else:
+            changes = {
+                "pickup": {"status": "picked_up"},
+                "delivery": {"deliveryConfirmed": True},
+                "release": {"declined": True},
+            }[action]
+            updated = {
+                **task,
+                **changes,
+                "version": task["version"] + 1,
+                "lastCallback": cb["id"],
+                "updatedAt": datetime.now(UTC).isoformat(),
             }
-            if phase == "claim":
-                db.transact_write_items(
-                    TransactItems=[
-                        {
-                            "ConditionCheck": {
-                                "TableName": get_table_name("Volunteers"),
-                                "Key": serialize_item({"volunteerId": user}),
-                                "ConditionExpression": "#active = :yes",
-                                "ExpressionAttributeNames": {"#active": "active"},
-                                "ExpressionAttributeValues": serialize_item({":yes": True}),
-                            }
-                        },
-                        {"Put": write},
-                    ]
-                )
-            else:
+            try:
+                write = {
+                    "TableName": table,
+                    "Item": serialize_item(updated),
+                    "ConditionExpression": "#v = :v AND #s = :s AND nonce = :n",
+                    "ExpressionAttributeNames": {"#v": "version", "#s": "status"},
+                    "ExpressionAttributeValues": serialize_item(
+                        {":v": task["version"], ":s": expected, ":n": nonce}
+                    ),
+                }
                 db.put_item(**write)
-        except ClientError as exc:
-            reasons = exc.response.get("CancellationReasons", [])
-            if reasons and reasons[0].get("Code") == "ConditionalCheckFailed":
-                return "not_assigned"
-            if exc.response["Error"]["Code"] != "ConditionalCheckFailedException" and not (
-                len(reasons) > 1 and reasons[1].get("Code") == "ConditionalCheckFailed"
-            ):
+            except ClientError as exc:
+                if exc.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                    return "expired"
                 raise
-            if (
-                phase == "claim"
-                and get_item(db, table, {"taskId": task_id}).get("claimNonce") == nonce
-            ):
-                return _button(db, cb, sfn)
-            return "expired"
-    _complete(sfn or boto3.client("stepfunctions"), token, task_id, action)
+    try:
+        _complete(sfn or boto3.client("stepfunctions"), token, task_id, action)
+    except WorkflowCallbackError as exc:
+        return exc.outcome
     return action
+
+
+def _set_retry_locks(db, table, keys, now):
+    for key in keys:
+        put_item(
+            db,
+            table,
+            {**key, "retryAfter": now, "expiresAt": now + 604800},
+        )
 
 
 def handle_telegram_webhook(event, *, client=None, sfn_client=None):
@@ -231,43 +229,66 @@ def handle_telegram_webhook(event, *, client=None, sfn_client=None):
         existing = get_item(db, table, key)
         if existing and "retryAfter" not in existing:
             return 200, {"ok": True, "deduped": True}
-    # Serialize registration retries. A crashed invocation can be retried after its lease.
-    if not cb:
+    # Reserve both update and callback IDs until the action succeeds.
+    locked = []
+    for key in keys:
         try:
             put_item(
                 db,
                 table,
-                {**keys[0], "retryAfter": now + 30, "expiresAt": now + 604800},
-                ConditionExpression="attribute_not_exists(dedupeKey) OR retryAfter < :now",
+                {**key, "retryAfter": now + 30, "expiresAt": now + 604800},
+                ConditionExpression=(
+                    "attribute_not_exists(dedupeKey) OR retryAfter < :now"
+                ),
                 ExpressionAttributeValues=serialize_item({":now": now}),
             )
         except ClientError as exc:
             if exc.response["Error"]["Code"] != "ConditionalCheckFailedException":
                 raise
-            return 503, {"error": "registration_in_progress"}
-    if cb:
-        result = _button(db, cb, sfn_client)
-        if os.getenv("TELEGRAM_BOT_TOKEN_PARAMETER") or os.getenv("TELEGRAM_BOT_TOKEN"):
-            try:
-                telegram(
-                    "answerCallbackQuery",
-                    callback_query_id=cb["id"],
-                    text={
-                        "already_taken": "Already taken.",
-                        "expired": "This button has expired.",
-                        "not_assigned": "This pickup is assigned to another volunteer.",
-                        "claim": "You have this pickup.",
-                        "confirm_release": "Your claim is still active.",
-                        "release": "We will offer it again.",
-                        "delivery": "Delivery received.",
-                        "pickup": "Pickup confirmed.",
-                    }.get(result, "Received."),
-                )
-            except RuntimeError:
-                pass
-    else:
-        register(db, message)
-        result = "registration"
+            _set_retry_locks(db, table, locked, now - 1)
+            return 503, {"error": "update_in_progress"}
+        locked.append(key)
+
+    try:
+        if cb:
+            result = _button(db, cb, sfn_client)
+            if os.getenv("TELEGRAM_BOT_TOKEN_PARAMETER") or os.getenv("TELEGRAM_BOT_TOKEN"):
+                try:
+                    telegram(
+                        "answerCallbackQuery",
+                        callback_query_id=cb["id"],
+                        text={
+                            "already_taken": "Already taken.",
+                            "expired": "This button has expired.",
+                            "not_assigned": "This pickup is assigned to another volunteer.",
+                            "claim": "You have this pickup.",
+                            "confirm_release": "Your claim is still active.",
+                            "release": "We will offer it again.",
+                            "delivery": "Delivery received.",
+                            "pickup": "Pickup confirmed.",
+                            "workflow_timed_out": "The workflow timed out; ask the coordinator to check this task.",
+                            "workflow_invalid_token": "This button is no longer accepted; ask the coordinator to check this task.",
+                            "workflow_missing": "This workflow no longer exists; ask the coordinator to check this task.",
+                            "workflow_retry": "Not confirmed yet. Please retry.",
+                        }.get(result, "Received."),
+                    )
+                except RuntimeError:
+                    pass
+        else:
+            register(db, message)
+            result = "registration"
+    except Exception:
+        _set_retry_locks(db, table, locked, now - 1)
+        raise
+
+    if result in {
+        "workflow_timed_out",
+        "workflow_invalid_token",
+        "workflow_missing",
+        "workflow_retry",
+    }:
+        _set_retry_locks(db, table, locked, now - 1)
+        return 503, {"ok": False, "action": result}
     for key in keys:
         put_item(db, table, {**key, "expiresAt": now + 604800})
     return 200, {"ok": True, "action": result}

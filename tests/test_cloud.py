@@ -27,6 +27,57 @@ def test_callback_definition():
         assert wait["Catch"][0]["Next"] == "Advance"
 
 
+def test_state_machine_task_catches_and_routes_are_complete():
+    """Keep all ASL control-flow targets reachable and route non-timeout errors safely."""
+    definition = json.loads(Path("workflow.asl.json").read_text())
+    states = definition["States"]
+    assert "Escalate" in states and states["Escalate"].get("End") is True
+
+    targets = {definition["StartAt"]}
+    for name, state in states.items():
+        if state["Type"] == "Task":
+            assert state.get("Retry"), f"{name} must retry transient Lambda errors"
+            assert state.get("Catch"), f"{name} must catch failures"
+            expected_failure_target = "Failed" if name == "Escalate" else "Escalate"
+            assert any(
+                "States.ALL" in catcher["ErrorEquals"]
+                and catcher["Next"] == expected_failure_target
+                for catcher in state["Catch"]
+            ), f"{name} must route uncaught failures to {expected_failure_target}"
+        if "Next" in state:
+            targets.add(state["Next"])
+        if "Default" in state:
+            targets.add(state["Default"])
+        targets.update(choice["Next"] for choice in state.get("Choices", []))
+        targets.update(catcher["Next"] for catcher in state.get("Catch", []))
+
+    assert targets <= states.keys()
+
+    reachable = {definition["StartAt"]}
+    pending = [definition["StartAt"]]
+    while pending:
+        name = pending.pop()
+        state = states[name]
+        neighbors = []
+        if "Next" in state:
+            neighbors.append(state["Next"])
+        if "Default" in state:
+            neighbors.append(state["Default"])
+        neighbors.extend(choice["Next"] for choice in state.get("Choices", []))
+        neighbors.extend(catcher["Next"] for catcher in state.get("Catch", []))
+        for target in neighbors:
+            if target not in reachable:
+                reachable.add(target)
+                pending.append(target)
+    assert reachable == states.keys()
+
+    pickup_catches = states["AwaitPickup"]["Catch"]
+    assert pickup_catches[0]["ErrorEquals"] == ["States.Timeout"]
+    assert pickup_catches[0]["Next"] == "Advance"
+    assert pickup_catches[1]["ErrorEquals"] == ["States.ALL"]
+    assert pickup_catches[1]["Next"] == "Escalate"
+
+
 @pytest.mark.parametrize("confirm_release", [False, True])
 def test_bot_and_workflow(monkeypatch, confirm_release):
     with local_tables() as client, monkeypatch.context() as patch:

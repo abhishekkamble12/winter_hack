@@ -2,6 +2,12 @@
 
 For the implemented integration, see [setup and verification](TELEGRAM_SETUP.md) and [the executable state machine](../workflow.asl.json). This document describes the original design and includes planned behavior.
 
+## Implemented error handling
+
+The executable ASL retries the configured transient Lambda service errors for each Task. `AwaitPickup` catches `States.Timeout` first and routes it through `Advance`, where the claimed Task is released and offered in the next round; other errors go to `Escalate` and do not count as reassignment. `Advance` also catches exhausted errors and routes to `Escalate`. That Task conditionally changes a nonterminal Task to `escalated` and ends; if escalation itself fails, the execution enters `Failed`.
+
+The Telegram callback handler uses `common.claim.claim_task` for claims. It reserves update and callback IDs while processing, marks them complete only after the action succeeds, and releases the reservation for retry after a failed Step Functions callback. `TaskTimedOut`, `InvalidToken`, missing-task and throttling errors receive explicit non-success responses. A callback may have persisted the user's pickup/delivery confirmation before Step Functions rejects its token; `Advance` reconciles that persisted state on timeout, and delivery counters are changed only by the existing finalize transaction.
+
 One execution per Task. Human callbacks arrive from Telegram through `waitForTaskToken` integrations; tokens are persisted on the Task item per phase (`tokens.claim/pickup/delivery`) and never leave the backend (SPEC_REVIEW items 3-4). All timing comes from the config profile (section 4); the state machine definition carries no inline literals beyond resolved substitutions.
 
 ## 1. States
@@ -24,19 +30,20 @@ Retry policy (all Task states): `IntervalSeconds` from config (1 s demo / 5 s re
 ## 2. Token handling
 
 - Each `waitForTaskToken` state's Lambda writes its token to the Task item **before** sending any Telegram button referencing the phase, and only after the Task is confirmed in the state the phase expects (conditional write). A token written against a task that moved on is therefore unreachable.
-- `telegram_webhook` reads the phase token fresh for every callback and calls `SendTaskSuccess`/`SendTaskFailure` exactly once per deduped callback (ProcessedUpdates gate). Duplicate/out-of-order token use returns a Step Functions error; the wrapper treats "already used / unknown execution" as success-shaped no-ops so retries stay idempotent (VERIFY-4 records exact error semantics before code).
+- `telegram_webhook` reads the phase token fresh for every callback and calls `SendTaskSuccess` after persisting the corresponding Task transition. Callback errors are not treated as success: stale-token and throttling cases receive distinct, truthful responses, and the update/callback reservation is made retryable rather than completed.
 - Crash-window repair: a `PickupAndAwait` timeout path releases a stale claim when `status = claimed AND leaseExpiresAt < now`; `CLAIM_TIMEOUT` is configured strictly greater than the claim lease so release ordering never races a live claim.
 
 ## 3. Catch paths
 
 | Source | Error | Route |
 |---|---|---|
-| `OfferAndAwaitClaim` | `States.Timeout` | `NoClaimChoice` |
-| any Task state | `Lambda.TooManyRequests`, `Lambda.ServiceException`, `States.TaskFailed` (transient classes) | inline Retry, then the state's listed failure route |
-| `PickupAndAwait` | timeout / volunteer decline | `ReleaseClaim` -> `Widen` -> `OfferAndAwaitClaim` |
-| `DeliveryAndAwait` | timeout | `Escalate` |
-| `Finalize` | any failure after retries | `Escalate` |
-| whole execution | `States.Runtime` (catch-all at root) | `Escalate` |
+| `AwaitClaim` | `States.Timeout` | `Advance` (widen or escalate at the attempt cap) |
+| `AwaitPickup` | `States.Timeout` | `Advance` (release/reassign from claimed status) |
+| `AwaitPickup` | `States.ALL` | `Escalate` (not a reassignment) |
+| `AwaitDelivery` | `States.Timeout` | `Advance` (finalize a persisted delivery confirmation, otherwise escalate) |
+| `Advance` and other Task states | transient Lambda errors | retry, then `States.ALL` -> `Escalate` |
+| `Escalate` | success | terminal Task state; the Task is escalated |
+| `Escalate` | `States.ALL` after retries | terminal `Failed` state; coordinator action is required |
 
 Escalation is always a terminal, coordinator-visible state; nothing silently ends.
 

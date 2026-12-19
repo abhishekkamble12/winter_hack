@@ -2,7 +2,7 @@
 
 ## December 19, 2026
 
-The blanket-run stack and Amplify dashboard are live in ap-south-1. The hosted app uses the rule-based parser and normal deadlines. Local simulation uses short deadlines and synthetic volunteers.
+The deployment and manual AWS/Telegram results below are the team's recorded reports from December 19; they were not independently reverified in this close-out batch. No AWS API, CLI or deployment command was run here. Local simulation uses short deadlines and synthetic volunteers.
 
 | Area | Verification |
 |---|---|
@@ -14,7 +14,8 @@ The blanket-run stack and Amplify dashboard are live in ap-south-1. The hosted a
 | Pickup timeout | Step Functions recorded a timeout in AwaitPickup after the eight-second demo deadline. The fourth synthetic volunteer received round two. The reservation stayed at three blankets, the previous winner’s pickup was rejected, and the replacement completed delivery. Replaying delivery did not increment counters again. |
 | Dashboard | Hosted board, stats and dry-run matching returned 200. Local browser rehearsal covered a blocked claim, missed pickup, reassignment, delivery and logout. |
 | Security | Missing credentials returned 401 on board and webhook. Dashboard key stays in memory. API responses use no-store. npm audit and the five packaged Python dependencies reported no advisories at review time. |
-| Tests | 103 Python tests passed. SAM lint, SAM build, Ruff and TypeScript production build passed. The [evaluation](../eval/REPORT.md) scored 90.2% on 48 synthetic messages. |
+| Tests | Full local run: `.venv/bin/python -m pytest` — 117 passed (Python 3.14.11); `.venv/bin/python -m ruff check src tests scripts` — all checks passed. SAM and TypeScript builds were not run in this batch. The [evaluation](../eval/REPORT.md) reports 90.2% on 48 synthetic messages. |
+| Core claim/workflow close-out | Webhook claim now calls the common atomic helper; callback failure responses remain retryable; ASL static and Moto-backed webhook tests added. These checks do not prove live DynamoDB contention or a deployed Step Functions run. |
 
 The isolated run used the deployed Lambda worker and workflow definition with separate DynamoDB tables. The test driver called the webhook handler locally with synthetic button events. Telegram transport was disabled. A previous setup attempt offered the task to nobody because the test assigned a shelter as the volunteer area. We cancelled that attempt and reran with an approved area.
 

@@ -66,6 +66,32 @@ def test_pickup_timeout_releases_and_increments_auto_reassigned(ddb_env) -> None
     assert stats["value"] == 1
 
 
+def test_workflow_error_escalates_a_reassigning_task(ddb_env) -> None:
+    put_item(
+        ddb_env,
+        get_table_name("Tasks"),
+        {
+            "taskId": "tk_escalate",
+            "offerId": "it_o1",
+            "requestId": "it_r1",
+            "qty": 10,
+            "status": "reassigning",
+            "attempt": 2,
+            "tokens": {"pickup": "synthetic-token"},
+            "nonce": "synthetic-nonce",
+            "lastCallback": "synthetic-callback",
+            "version": 4,
+        },
+    )
+
+    result = handler({"taskId": "tk_escalate", "phase": "escalate"}, client=ddb_env)
+
+    task = get_item(ddb_env, get_table_name("Tasks"), {"taskId": "tk_escalate"})
+    assert result == {"taskId": "tk_escalate", "status": "escalated"}
+    assert task is not None and task["status"] == "escalated"
+    assert not {"tokens", "nonce", "lastCallback"}.intersection(task)
+
+
 def test_delivery_finalize_updates_task_request_and_counters(ddb_env) -> None:
     put_item(
         ddb_env,

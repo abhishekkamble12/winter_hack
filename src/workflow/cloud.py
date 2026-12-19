@@ -154,6 +154,31 @@ def advance(db, task, phase):
     return PHASES.get(state, "done")
 
 
+def escalate(db, task):
+    status = task["status"]
+    if status in {"delivered", "cancelled", "escalated"}:
+        return status
+    if status not in {"offered", "claimed", "picked_up", "reassigning"}:
+        raise ValueError(f"Cannot escalate Task in {status!r} state")
+    write(
+        db,
+        task,
+        {
+            "status": "escalated",
+            "tokens": None,
+            "nonce": None,
+            "claimNonce": None,
+            "releaseCode": None,
+            "releaseFor": None,
+            "lastCallback": None,
+            "declined": None,
+            "deliveryConfirmed": None,
+            "leaseExpiresAt": None,
+        },
+    )
+    return "escalated"
+
+
 def handler(event, context=None, *, client=None):
     db = get_dynamodb_client(client)
     task_id = event["taskId"]
@@ -161,6 +186,8 @@ def handler(event, context=None, *, client=None):
     if not task:
         raise ValueError("Unknown task")
     phase = event.get("phase")
+    if phase == "escalate":
+        return {"taskId": task_id, "status": escalate(db, task)}
     if "taskToken" in event:
         if PHASES.get(task["status"]) != phase:
             raise ValueError("Task state changed")
