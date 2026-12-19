@@ -10,6 +10,7 @@ import pytest
 from api.board import IST, build_empty_board
 from api.handler import DASHBOARD_ROUTES, lambda_handler
 from common.models import ITEM_STATUSES, TASK_STATUSES, TaskBoardEntry
+from scripts.local_tables import local_tables
 
 EXPECTED_ITEM_STATUSES = [
     "pending_review",
@@ -67,10 +68,17 @@ def test_board_never_emits_tokens_field() -> None:
     assert "must-not-leak" not in json.dumps(serialized)
 
 
-def test_handler_get_board_returns_200_with_empty_board() -> None:
+@pytest.fixture
+def database():
+    with local_tables() as db:
+        yield db
+
+
+def test_handler_get_board_returns_200_with_empty_board(database) -> None:
     response = lambda_handler(
         {
             "routeKey": "GET /board",
+            "headers": {"x-coordinator-key": "local"},
             "rawPath": "/board",
             "requestContext": {"http": {"method": "GET"}},
         },
@@ -88,19 +96,23 @@ def test_handler_get_board_returns_200_with_empty_board() -> None:
     assert "tokens" not in response["body"]
 
 
-def test_handler_get_board_without_route_key_falls_back_to_method_and_path() -> None:
+def test_handler_get_board_without_route_key_falls_back_to_method_and_path(database) -> None:
     response = lambda_handler(
-        {"rawPath": "/board", "requestContext": {"http": {"method": "GET"}}},
+        {
+            "headers": {"X-Coordinator-Key": "local"},
+            "rawPath": "/board",
+            "requestContext": {"http": {"method": "GET"}},
+        },
         None,
     )
     assert response["statusCode"] == 200
 
 
-@pytest.mark.parametrize("route", sorted(DASHBOARD_ROUTES - {"GET /board"}))
-def test_handler_stubs_remaining_dashboard_routes(route: str) -> None:
+@pytest.mark.parametrize("route", sorted(DASHBOARD_ROUTES))
+def test_dashboard_rejects_missing_key(route: str) -> None:
     response = lambda_handler({"routeKey": route}, None)
-    assert response["statusCode"] == 501
-    assert json.loads(response["body"]) == {"error": "not_implemented"}
+    assert response["statusCode"] == 401
+    assert json.loads(response["body"]) == {"error": "unauthorized"}
 
 
 def test_handler_unknown_route_returns_404() -> None:

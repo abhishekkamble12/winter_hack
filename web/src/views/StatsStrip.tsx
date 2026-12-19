@@ -13,6 +13,10 @@ export function StatsStrip({ stats }: StatsStripProps) {
         <div className="stat-note">{stats.assumptions.peopleCovered}</div>
       </div>
       <div className="stat-card">
+        <div className="stat-value">{stats.deliveries}</div>
+        <div className="stat-label">Completed deliveries</div>
+      </div>
+      <div className="stat-card">
         <div className="stat-value">{stats.doubleClaimsPrevented}</div>
         <div className="stat-label">Double-claims prevented</div>
       </div>

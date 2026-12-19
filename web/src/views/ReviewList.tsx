@@ -32,7 +32,7 @@ export function ReviewList({ items, onApprove, onReject, onEdit }: ReviewListPro
     <section className="panel review-panel" aria-label="Pending review">
       <div className="panel-header">
         <h2>2. Review Queue ({items.length})</h2>
-        <span className="muted">LLM parses · Coordinator approves</span>
+        <span className="muted">Parser suggests · Coordinator approves</span>
       </div>
 
       {items.length === 0 ? (

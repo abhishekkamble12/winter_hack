@@ -8,7 +8,7 @@ interface IngestBoxProps {
 }
 
 const SAMPLE_TEXT =
-  '30 kambal ready hai Station gate 2 ke paas, 11:30pm tak pick kar lo\nflyover niche 15 log thand me hai, jaldi bhejo';
+  '30 kambal ready hai Station gate 2 ke paas, 11:30pm tak pick kar lo\nShelter needs 15 blankets at Bus Depot Shelter tonight';
 
 export function IngestBox({ onIngest, lastParser, disabled }: IngestBoxProps) {
   const [text, setText] = useState('');

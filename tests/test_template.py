@@ -1,4 +1,4 @@
-"""Offline contract checks for the T01 SAM template."""
+"""Offline contract checks for the SAM template."""
 
 from __future__ import annotations
 
@@ -91,7 +91,7 @@ def test_template_parameters_use_canonical_config_names() -> None:
     parameters = template["Parameters"]
 
     assert template["Transform"] == "AWS::Serverless-2016-10-31"
-    assert "Region" in parameters
+    assert parameters["SecretPrefix"]["Default"] == "/blanket-run"
     assert parameters["DemoSpeed"]["AllowedValues"] == ["0", "1"]
     assert parameters["DemoSpeed"]["Default"] == "0"
     assert parameters["TablePrefix"]["Default"] == DEFAULT_TABLE_PREFIX
@@ -102,7 +102,7 @@ def test_template_parameters_use_canonical_config_names() -> None:
     assert function_env["TABLE_PREFIX"] == {"!Ref": "TablePrefix"}
     assert "AWS_REGION" not in function_env  # reserved by the Lambda runtime
     assert template["Outputs"]["ApiEndpoint"]["Value"] == {
-        "!Sub": "https://${BoardHttpApi}.execute-api.${Region}.${AWS::URLSuffix}"
+        "!Sub": "https://${BoardHttpApi}.execute-api.${AWS::Region}.${AWS::URLSuffix}"
     }
 
 
@@ -129,8 +129,7 @@ def test_six_tables_match_data_model_keys_and_gsis() -> None:
         expected_keys, expected_gsis = EXPECTED_TABLE_SHAPES[entity]
         assert _key_schema(props["KeySchema"]) == expected_keys
         attribute_types = {
-            attr["AttributeName"]: attr["AttributeType"]
-            for attr in props["AttributeDefinitions"]
+            attr["AttributeName"]: attr["AttributeType"] for attr in props["AttributeDefinitions"]
         }
         assert all(attr_type == "S" for attr_type in attribute_types.values())
 
@@ -147,15 +146,23 @@ def test_six_tables_match_data_model_keys_and_gsis() -> None:
     assert seen_entities == set(EXPECTED_TABLE_SHAPES)
 
 
-def test_http_api_exposes_dashboard_routes_and_one_lambda() -> None:
+def test_http_api_isolates_dashboard_webhook_and_workflow() -> None:
     template = _load_template()
     apis = _resources_by_type(template, "AWS::Serverless::HttpApi")
     functions = _resources_by_type(template, "AWS::Serverless::Function")
     state_machines = _resources_by_type(template, "AWS::Serverless::StateMachine")
 
     assert len(apis) == 1
-    assert len(functions) == 1
-    assert not state_machines
+    assert set(functions) == {"ApiFunction", "TelegramFunction", "WorkflowFunction"}
+    machine = state_machines["DeliveryWorkflow"]["Properties"]
+    assert machine["Type"] == "STANDARD"
+    assert machine["DefinitionUri"] == "workflow.asl.json"
+    assert functions["ApiFunction"]["Properties"]["Environment"]["Variables"][
+        "STATE_MACHINE_ARN"
+    ] == {"!Ref": "DeliveryWorkflow"}
+    webhook = functions["TelegramFunction"]["Properties"]["Events"]["TelegramRoute"]["Properties"]
+    assert webhook["Path"] == "/telegram/webhook" and webhook["Method"] == "POST"
+    assert "Events" not in functions["WorkflowFunction"]["Properties"]
 
     api_logical_id = next(iter(apis))
     function = next(iter(functions.values()))
@@ -216,7 +223,8 @@ def test_api_role_is_least_privilege_with_no_wildcard_actions_or_resources() -> 
         "dynamodb:GetItem",
         "dynamodb:Query",
         "dynamodb:UpdateItem",
-        "dynamodb:TransactWriteItems",
+        "states:StartExecution",
+        "ssm:GetParameter",
         "dynamodb:PutItem",
         "logs:CreateLogStream",
         "logs:PutLogEvents",

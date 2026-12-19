@@ -17,7 +17,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "data"
+DATA_DIR = Path("/opt") if Path("/opt/gazetteer.json").is_file() else Path(__file__).resolve().parents[2] / "data"
 SHELTERS_PATH = DATA_DIR / "shelters.json"
 GAZETTEER_PATH = DATA_DIR / "gazetteer.json"
 

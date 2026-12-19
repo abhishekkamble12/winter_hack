@@ -12,8 +12,7 @@ test:
 	$(PYTHON) -m pytest
 
 eval:
-	@echo "ERROR: eval target is not implemented yet (no eval/ harness or gold set)."
-	@exit 1
+	$(PYTHON) eval/run_eval.py
 
 deploy:
 	sam build

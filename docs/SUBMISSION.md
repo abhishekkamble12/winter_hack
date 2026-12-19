@@ -1,51 +1,51 @@
-# SUBMISSION
+# Blanket Run submission draft
 
-Everything the judges see, assembled and checked. Deadline: form closes Sun Dec 20 2026 midnight IST; internal target submit by 16:00 IST (ROADMAP Sunday).
+**Pending team review and submission.** The team target is 16:00 IST on Sunday, December 20, 2026. Confirm the event deadline in the submission portal.
 
-## Deliverables
+## Problem
 
-1. Public repository (clean, date-consistent history starting Thu Dec 17).
-2. Demo video ≤ 3:00 on YouTube (public/unlisted), link opens signed-out.
-3. Writeup covering problem, build, and where AWS fits.
+On a cold night, a coordinator may have a donation offer in Hinglish, a shelter request in English and several volunteers replying at once. Who owns the pickup? What happens if that volunteer stops responding?
 
-## Video checklist
+The problem framing is based on general experience, not user interviews. All messages, locations and volunteer examples in this demo are synthetic.
 
-- [ ] Under 3:00 exported (check file duration, not stopwatch).
-- [ ] Beats match DEMO_SCRIPT.md / BLUEPRINT §18.
-- [ ] Says aloud that timeouts are demo-speed shortened.
-- [ ] Shows AWS in use (console/architecture beat) — mandatory for prize eligibility.
-- [ ] Shows the parser accuracy number.
-- [ ] Shows the double-claims-prevented counter moving.
-- [ ] Shows automatic reassignment and the people-covered counter moving.
-- [ ] States synthetic-data usage and the one-item-per-person assumption.
-- [ ] No secrets, tokens, raw chat ids, real names/addresses anywhere in frame or terminal scrollback.
-- [ ] Captions present; audio intelligible.
-- [ ] Link verified in a signed-out browser, twice (upload day and submission day).
+## What we built
 
-## Writeup outline (BLUEPRINT §19)
+Blanket Run turns chat messages into a board of offers and requests. The coordinator reviews the records, checks a suggested match and dispatches a pickup. In our example, a donor offers 30 blankets and a shelter needs 15. Dispatch reserves 15. A second claim is declined. If pickup is missed, the next group can take over. Confirming delivery increases the people-covered estimate by 15.
 
-1. Problem and user — validation evidence: real quote + anonymized messages if obtained; otherwise the exact honest-framing sentence: "The problem framing is based on general experience, not user interviews." Never fabricate a quote, partner, or adoption number.
-2. What we built — the one-night story in five beats.
-3. How it works — architecture diagram, data model, atomic-claim conditional write, workflow token handling.
-4. Where AWS fits and why — per-service rationale table (ARCHITECTURE §5), including why DynamoDB conditional writes beat a chat group.
-5. Evidence — parser eval table (per-field, per-language) + headline number; concurrency test result (20→1 winner, 19 prevented); timeout/reassign trace; idempotency test result; failure-path test list (TEST_PLAN).
-6. What fought back — distilled entries from WHAT_FOUGHT_BACK.md.
-7. Limitations and next steps — Telegram demo channel, WhatsApp adapter path, shared-key auth, small gold set, shortened demo timeouts, no routing optimization.
-8. AI tools used and credits — disclosure list below; license/credit for anything not written by the team.
+ASSUMPTION: Each blanket covers one person. The counter estimates coverage and does not identify unique recipients.
 
-## AI-tools disclosure list (mandatory; keep current from day one — append in PROGRESS.md decisions log too)
+## Where AWS fits
 
-- [ ] Kiro (session planning + agent orchestration) — planning artifacts
-- [ ] Claude / Gemini CLI usage as it occurs (fill per use)
-- [ ] Any other tool the team uses (Copilot, code generation, video tooling) — list each with what it touched
+![Blanket Run dispatch and delivery architecture](architecture.svg)
 
-## Final submission checklist
+| Component | Job |
+|---|---|
+| API Gateway and Lambda | Route coordinator requests and Telegram updates to separate handlers. Deterministic code controls matching and task transitions. |
+| DynamoDB | Store items, tasks, volunteers, locations, counters and processed updates. A conditional write allows one claim even when volunteers respond together. |
+| Step Functions Standard | Wait for claim, pickup and delivery callbacks. Missed pickups trigger another offer. Overdue deliveries go to the coordinator because the stock has already left the donor. |
+| Parameter Store | Keep deployment secrets out of source files. |
+| Optional Bedrock parser | Extract candidate fields from messages. The application also supports a rule-based parser. Report the mode actually used in the recording. |
 
-- [ ] Repo public; history begins Dec 17 (no earlier commits anywhere, including force-pushed remnants).
-- [ ] README: one-command deploy verified from a fresh stack (test 7), eval table embedded, synthetic-data label, limitations.
-- [ ] docs/ architecture diagram, DECISIONS/, WHAT_FOUGHT_BACK.md present and current.
-- [ ] All four teammates registered, verified, each on their own account.
-- [ ] Form fields complete; submission receipt saved (screenshot).
-- [ ] Video link re-checked signed-out immediately before submitting.
-- [ ] Submitted once, as one team, hours before midnight — not at 23:59.
-- [ ] Post-submit: teardown/cost plan scheduled (RISKS §2).
+The [workflow definition](../workflow.asl.json) and [deployment template](../template.yaml) describe the cloud design. The Telegram buttons carry short identifiers. Workflow callback tokens stay server-side.
+
+## Evidence and limitations
+
+The rule-based parser averaged **90.2% field accuracy** on 48 synthetic messages containing 56 items. Scores were 85.7% for type, 89.3% for quantity, 96.4% for location and 89.3% for time window. It returned the expected item count for 46 of 48 messages. See the [language breakdown and mismatches](../eval/REPORT.md). This small offline exercise measures the fallback parser only.
+
+- The [local claim test](../tests/test_claim_concurrency.py) produced one winner and 19 blocked claims from 20 attempts. The Moto test serializes mock writes. This result describes local behavior only.
+- The [webhook tests](../tests/test_telegram_webhook.py) cover an invalid secret, duplicate updates and the claim-to-delivery sequence. The [local dashboard tests](../tests/test_local_dashboard.py) exercise the simulator.
+- A missed pickup needs a new volunteer while the stock remains reserved. The [workflow tests](../tests/test_workflow.py) cover timeout behavior. The demo uses shortened deadlines.
+- The shared coordinator key limits accountability. The next steps are individual accounts, feedback from coordinators and broader language evaluation. The prototype uses Telegram and does not optimize multi-stop routes.
+
+## AI assistance and credits
+
+Kiro supported project planning and specifications. OpenAI Codex assisted with implementation, tests, documentation and review. The team must verify this list, disclose any additional assistants and video tools used, and credit third-party assets before publishing.
+
+## Pending release checklist
+
+- [ ] Confirm the final parser report matches the recording and include its per-language table.
+- [ ] Verify a fresh deployment from the README. Add sanitized evidence of the board, Telegram claim, missed pickup, reassignment and confirmed delivery. Label any simulator footage.
+- [ ] Add a verified build challenge and its resolution from [What fought back](WHAT_FOUGHT_BACK.md). Check the [decision records](DECISIONS/) and README against the final build.
+- [ ] Team members must each complete registration and student verification. Review the existing Git history for event eligibility, secrets and personal information before making the repository public. Add the public URL and check it signed out.
+- [ ] Record the [demo](DEMO_SCRIPT.md), include AWS in use and verify captions, audio and duration. Add the public or unlisted YouTube URL and test it signed out twice.
+- [ ] Confirm credits and all form fields. Submit once as a team, save the receipt privately and agree on a [cost and teardown plan](RISKS.md).

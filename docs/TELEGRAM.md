@@ -1,5 +1,7 @@
 # TELEGRAM
 
+For the implemented integration, see [setup and verification](TELEGRAM_SETUP.md) and [the executable state machine](../workflow.asl.json). This document describes the original design and includes planned behavior.
+
 Volunteer channel: Telegram Bot API only (Section 5 Won't-build excludes WhatsApp/SMS). All Telegram API specifics below are design targets; exact request/response shapes, button payload size limits, and webhook behaviors are checked against the official Telegram Bot API docs before code is written — tracked as VERIFY-7.
 
 ## 1. Bot surface

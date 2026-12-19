@@ -1,4 +1,4 @@
-import type { Board, IngestResult, Item, ItemEdit, Stats } from '../types/api';
+import type { Board, ProposalEdit, IngestResult, Item, ItemEdit, Stats } from '../types/api';
 
 const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL as string | undefined) || 'http://localhost:3000';
 
@@ -13,6 +13,8 @@ export async function apiFetch<T>(
 ): Promise<T> {
   const res = await fetch(`${API_BASE_URL}${path}`, {
     ...options,
+    redirect: 'error',
+    cache: 'no-store',
     headers: {
       'Content-Type': 'application/json',
       'X-Coordinator-Key': coordinatorKey,
@@ -28,13 +30,27 @@ export async function apiFetch<T>(
     } catch {
       // ignore non-JSON error body
     }
-    throw new Error(message);
+    throw Object.assign(new Error(message), { status: res.status });
   }
 
   return (await res.json()) as T;
 }
 
+export type TaskAction = 'dispatch' | 'cancel' | 'claim' | 'pickup' | 'delivery';
+
 export const api = {
+  editProposal: (key: string, id: string, patch: ProposalEdit) =>
+    apiFetch(`/tasks/${encodeURIComponent(id)}`, key, {method: 'PATCH', body: JSON.stringify(patch)}),
+  task: (key: string, taskId: string, action: TaskAction, volunteerId: string) => {
+    const coordinator = action === 'dispatch' || action === 'cancel';
+    const path = coordinator ? `/tasks/${encodeURIComponent(taskId)}/${action}` : '/telegram/webhook';
+    return apiFetch<{ status: string }>(path, key, {
+      method: 'POST',
+      body: JSON.stringify(coordinator ? {} : { taskId, action, volunteerId }),
+    });
+  },
+  match: (key: string) =>
+    apiFetch<{ proposals: unknown[] }>('/match/run', key, { method: 'POST' }),
   getBoard: (key: string) => apiFetch<Board>('/board', key),
   getStats: (key: string) => apiFetch<Stats>('/stats', key),
   ingest: (key: string, text: string) =>

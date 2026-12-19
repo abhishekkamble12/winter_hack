@@ -83,6 +83,9 @@ class TaskBoardEntry(BaseModel):
     requestId: str
     qty: int = Field(ge=0)
     claimedBy: str | None = None
+    offeredTo: list[str] = Field(default_factory=list)
+    leaseExpiresAt: str | None = None
+    timeoutReason: str | None = None
     attempt: int = Field(ge=0)
     status: TaskStatus
     version: int = Field(ge=0)
@@ -131,3 +134,8 @@ class ErrorResponse(BaseModel):
 
     error: str
     correlationId: str | None = None
+
+
+class IngestResult(BaseModel):
+    items: list[Item]
+    parser: str
