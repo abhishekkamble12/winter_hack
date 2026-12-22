@@ -30,12 +30,24 @@ The [workflow definition](../workflow.asl.json) and [deployment template](../tem
 
 ## Evidence and limitations
 
-The rule-based parser averaged **90.2% field accuracy** on 48 synthetic messages containing 56 items. Scores were 85.7% for type, 89.3% for quantity, 96.4% for location and 89.3% for time window. It returned the expected item count for 46 of 48 messages. See the [language breakdown and mismatches](../eval/REPORT.md). This small offline exercise measures the fallback parser only.
+The rule-based parser averaged **90.2% field accuracy** on 48 synthetic messages containing 56 items. Scores were 85.7% for type, 89.3% for quantity, 96.4% for location and 89.3% for time window. It returned the expected item count for 46 of 48 messages, and 0/4 adversarial pairs changed parser output. See the [language breakdown and mismatches](../eval/REPORT.md). This small offline exercise measures the fallback parser only.
+
+| Language | Messages | Items | Type | Quantity | Location | Window | Count | Valid |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| All | 48 | 56 | 85.7% | 89.3% | 96.4% | 89.3% | 46/48 | 48/48 |
+| en | 13 | 15 | 80.0% | 93.3% | 93.3% | 80.0% | 12/13 | 13/13 |
+| hi | 11 | 13 | 92.3% | 84.6% | 100.0% | 92.3% | 11/11 | 11/11 |
+| mr | 11 | 13 | 84.6% | 92.3% | 100.0% | 92.3% | 11/11 | 11/11 |
+| hinglish | 13 | 15 | 86.7% | 86.7% | 93.3% | 93.3% | 12/13 | 13/13 |
 
 - The [local claim test](../tests/test_claim_concurrency.py) produced one winner and 19 blocked claims from 20 attempts. The Moto test serializes mock writes. This result describes local behavior only.
 - The [webhook tests](../tests/test_telegram_webhook.py) cover an invalid secret, duplicate updates and the claim-to-delivery sequence. The [local dashboard tests](../tests/test_local_dashboard.py) exercise the simulator.
 - A missed pickup needs a new volunteer while the stock remains reserved. The [workflow tests](../tests/test_workflow.py) cover timeout behavior. The demo uses shortened deadlines.
 - The shared coordinator key limits accountability. The next steps are individual accounts, feedback from coordinators and broader language evaluation. The prototype uses Telegram and does not optimize multi-stop routes.
+
+### Build challenges and resolutions
+
+- **Unexpected pickup release (`WF-2`):** During two live tests, the workflow received a decline after a volunteer claimed a task. We separated pickup and release into distinct Telegram messages, verified callback button labels/data, and added a second confirmation tied to the current volunteer and round (covered in [cloud tests](../tests/test_cloud.py)). See [What fought back](WHAT_FOUGHT_BACK.md) for full details including `WF-1` (AWS profile and path resolution).
 
 ## AI assistance and credits
 
