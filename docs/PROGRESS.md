@@ -43,6 +43,13 @@ The isolated run used the deployed Lambda worker and workflow definition with se
 | 2026-12-17 | Atomic claim/release in `src/common/claim.py`: single conditional `UpdateItem` (`offered→claimed`; `claimed→reassigning` only when `claimedBy` matches and `leaseExpiresAt < now`), `TASK_TRANSITIONS` rejects illegal pairs, `doubleClaimsPrevented` ADD on claim condition failure, `autoReassigned` ADD only on successful release; moto 20-way race proof offline; live `scripts/claim_race.py` pending deploy | T03/T10/T11 claim core |
 | 2026-12-17 | Parser v1 fallback (`src/parser/{schema,locations,fallback,guardrails}.py`): pydantic `ParsedItem`/`ParseResult`, synthetic approved locations in `data/shelters.json` + `data/gazetteer.json`, deterministic regex fallback for en/hi/mr/hinglish with confidence 0.5 and honest parser identity; guardrails force review on low confidence, unresolved location, or out-of-bounds qty (`PARSER_CONFIDENCE_THRESHOLD` default 0.8, `PARSER_MAX_QTY` default 1000 marked ASSUMPTION) | T05, M1/M2/M8 step 1 |
 
+## December 22, 2026
+
+- Ran `python -m pytest` on Windows (Python 3.14.7): **117 passed in 76.50s**.
+- Audited git history (`44d9c8b`) and scanned tracked files for hardcoded secret patterns; none found.
+- `ruff`, `tsc`/`vite` (`web/node_modules`), and `sam` CLI are not installed in this local Windows environment, so lint, frontend TypeScript build, and SAM template validation were not run here.
+- Updated [SUBMISSION.md](SUBMISSION.md) with the per-language parser evaluation table from `eval/REPORT.md` and a build-challenge summary (`WF-2`) from `WHAT_FOUGHT_BACK.md`.
+
 ## Next up
 
 Follow the [Telegram guide](TELEGRAM_SETUP.md) with more consenting testers to verify competing claims and actual timeout handoff between volunteers. Investigate any further mismatch between Telegram acknowledgements and stored state without logging message contents or credentials. Review the [submission checklist](SUBMISSION.md) before publishing.
